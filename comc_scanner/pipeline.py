@@ -24,6 +24,7 @@ import re
 import signal
 import time
 from collections import Counter
+from itertools import zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,11 +39,12 @@ from .margin import gross_margin
 from .matcher import match
 from .models import Deal
 from .normalize import normalize_set, set_aliases
-from .pricecharting_client import (PcError, graded_reference, grading_snapshot, product_page_url,
+from .pricecharting_client import (PcError, PcPageNotSaved, graded_reference, grading_snapshot, page_words, product_page_url,
                                    raw_condition_reference, raw_plausibility,
                                    variant_tokens)
 from .ranking import sort_key
 from .reporter import Reporter, classify_row
+from .saved_pages import SavedPages
 from .segments import TcgSet, select_sets, to_sets
 from .tcg_index import TcgIndex
 from .tcgcsv_client import TcgCsvClient
@@ -52,6 +54,8 @@ log = logging.getLogger("comc_scanner.pipeline")
 
 KIND_RAW = "raw"
 KIND_SLAB = "slab"
+TODO_LIMIT = 25  # páginas pedidas por vez em abrir.html
+_VERSION_LABEL = {"reverse": "Reverse Holo", "1st": "1st Edition", "shadowless": "Shadowless"}
 
 
 class FunnelStats(Counter):
@@ -121,6 +125,8 @@ class Scanner:
         self.client = TcgCsvClient(settings)
         # Fallback price source (TCGdex) — used only if TCGCSV fails for a set.
         self._tcgdex = TcgdexClient(settings) if settings.tcgdex_fallback else None
+        self.saved_pages = SavedPages(settings.saved_pages_dir) if settings.saved_pages_dir else None
+        self._wanted_pages: dict[str, dict] = {}  # páginas que faltam salvar → por que valem
         self.reporter = Reporter(settings)
         self.stats = FunnelStats()
         self._stop = False
@@ -458,16 +464,61 @@ class Scanner:
                                     listing.grade_label, listing.set_hint) if p)
         return variant_tokens(blob)
 
+    def _pc_source(self, listing) -> dict:
+        """De onde vêm as páginas do PriceCharting: do site ou da pasta de páginas salvas."""
+        source = {"cache_dir": self.settings.pc_cache_dir, "variants": self._listing_variants(listing)}
+        if self.saved_pages is not None:
+            source["pages"] = self.saved_pages
+        return source
+
+    def _want_page(self, deal: Deal, missing: PcPageNotSaved, check_only: bool = False) -> None:
+        """Anota a página que falta salvar. ``check_only``: a carta solta já tem preço (TCGplayer)
+        e a página só serviria para conferir. A ordem da lista usa o desconto sobre a carta SOLTA
+        do TCGplayer: não é referência de slab, só um palpite de qual página abrir primeiro."""
+        listing = deal.listing
+        words = sorted(_VERSION_LABEL[v] for v in page_words(self._listing_variants(listing)))
+        want = self._wanted_pages.setdefault(missing.key, {
+            "key": missing.key, "url": missing.url, "why": missing.why,
+            "version": "versão " + " + ".join(words) if words else "versão comum (sem colchetes no nome)",
+            "name": f"{deal.product.name} #{deal.product.number}", "set": deal.product.set_name,
+            "offers": {}, "gap": float("-inf"), "check_only": True})
+        want["offers"][listing.item_id or listing.url] = listing.grade_label or listing.grade or \
+            f"solta {(listing.condition or '').upper()}".strip()
+        want["gap"] = max(want["gap"], gross_margin(deal.tcg_reference, listing.price))
+        want["check_only"] = want["check_only"] and check_only
+
+    def pages_to_save(self, limit: int = TODO_LIMIT) -> tuple[list[tuple[str, str, str]], int, list[str]]:
+        """(itens para abrir.html, total que falta, identidades pedidas). Alterna carta sem preço
+        nenhum (slab, LP, grading) com carta solta já aprovada que só espera conferência. A que já
+        foi pedida em 2 buscas e não apareceu vai para o fim: talvez não exista no site."""
+        asked = self.saved_pages.asked if self.saved_pages is not None else {}
+        ordered = sorted(self._wanted_pages.values(), key=lambda w: (-w["gap"], w["name"], w["url"]))
+        queues = [[w for w in ordered if w["check_only"] is flag] for flag in (False, True)]
+        mixed = [w for pair in zip_longest(*queues) for w in pair if w]
+        mixed.sort(key=lambda w: asked.get(w["key"], 0) >= 2)
+        items = []
+        for w in mixed[:limit]:
+            kinds = ", ".join(sorted(set(w["offers"].values())))
+            why = "" if w["why"] == "ainda não foi salva" else f" · {w['why']}"
+            if asked.get(w["key"], 0) >= 2:
+                why += f" · já pedida em {asked[w['key']]} buscas: se não existe no site, ignore"
+            items.append((w["url"], w["name"],
+                          f"{w['set']} · {w['version']} · {len(w['offers'])} oferta(s): {kinds}{why}"))
+        return items, len(mixed), [w["key"] for w in mixed[:limit]]
+
     def _pc_guarded(self, fn, *args, **kwargs):
         """Chama a fonte PriceCharting sob o circuit breaker.
 
         Retorna ("ok", ref) | ("no_reference", None) (a carta não tem vendas comparáveis
         suficientes — decisão da fonte, não erro) | ("pc_error", None) (a FONTE falhou:
-        rede/bloqueio/layout — contado à parte, nunca confundido com "sem venda")."""
+        rede/bloqueio/layout — contado à parte, nunca confundido com "sem venda") |
+        ("not_saved", erro) (modo páginas salvas: falta a página; não suspende as outras)."""
         if self._pc_down:
             return "pc_error", None
         try:
             ref = fn(*args, **kwargs)
+        except PcPageNotSaved as exc:
+            return "not_saved", exc
         except PcError as exc:
             self._pc_errors += 1
             log.warning("PriceCharting falhou (%d seguidas): %s", self._pc_errors, exc)
@@ -499,15 +550,16 @@ class Scanner:
         """Referência do slab = mediana de vendas concluídas da MESMA carta, variante,
         certificadora, nota e subcategoria (PriceCharting agrega; coluna exata e bucket
         genérico NUNCA são referência). Retorna "ok" | "no_reference" | "pc_error" |
-        "malformed"; só "ok" muta o deal. Um slab nunca é comparado com preço raw."""
+        "not_saved" | "malformed"; só "ok" muta o deal. Um slab nunca é comparado com preço raw."""
         grade = _grade_from_key(deal.listing.grade)
         if grade is None:
             log.error("Slab com nota ilegível: %r (%s)", deal.listing.grade, deal.listing.url)
             return "malformed"
         outcome, ref = self._pc_guarded(
             graded_reference, deal.product.name, deal.product.number, deal.product.set_name,
-            grade, cache_dir=self.settings.pc_cache_dir,
-            variants=self._listing_variants(deal.listing))
+            grade, **self._pc_source(deal.listing))
+        if outcome == "not_saved":
+            self._want_page(deal, ref)
         if outcome == "ok":
             self._apply_sales_ref(deal, ref, "pricecharting-sales")
         return outcome
@@ -515,11 +567,12 @@ class Scanner:
     def _lp_reference(self, deal: Deal) -> str:
         """Referência de carta solta LP = mediana de ≥3 vendas explicitamente LP/Lightly
         Played da mesma carta e variante (nunca o preço NM). "ok" | "no_reference" |
-        "pc_error"."""
+        "pc_error" | "not_saved"."""
         outcome, ref = self._pc_guarded(
             raw_condition_reference, deal.product.name, deal.product.number,
-            deal.product.set_name, "LP", cache_dir=self.settings.pc_cache_dir,
-            variants=self._listing_variants(deal.listing))
+            deal.product.set_name, "LP", **self._pc_source(deal.listing))
+        if outcome == "not_saved":
+            self._want_page(deal, ref)
         if outcome == "ok":
             self._apply_sales_ref(deal, ref, "pricecharting-sales-lp")
         return outcome
@@ -533,8 +586,12 @@ class Scanner:
         Falha da fonte é contada e ignorada — nunca derruba slabs/LP nem o run."""
         try:
             ref = raw_plausibility(deal.product.name, deal.product.number, deal.product.set_name,
-                                   cache_dir=self.settings.pc_cache_dir,
-                                   variants=self._listing_variants(deal.listing))
+                                   **self._pc_source(deal.listing))
+        except PcPageNotSaved as exc:
+            st.bump("raw_page_not_saved")
+            deal.raw_check = "error"
+            self._want_page(deal, exc, check_only=True)
+            return
         except PcError as exc:
             st.bump("raw_plausibility_error")
             deal.raw_check = "error"
@@ -564,8 +621,11 @@ class Scanner:
         plan = plan_for(s.grading_grader)
         outcome, snap = self._pc_guarded(
             grading_snapshot, deal.product.name, deal.product.number, deal.product.set_name,
-            (plan.top, plan.second), cache_dir=s.pc_cache_dir,
-            variants=self._listing_variants(deal.listing))
+            (plan.top, plan.second), **self._pc_source(deal.listing))
+        if outcome == "not_saved":
+            st.bump("grading_page_not_saved")
+            self._want_page(deal, snap)
+            return None
         if outcome == "pc_error":
             st.bump("grading_pc_error")
             return None
@@ -685,6 +745,7 @@ class Scanner:
             if outcome != "ok":
                 self.reporter.add_unpriced(listing, "slab: " + outcome)
                 st.bump({"no_reference": "slab_no_reference", "pc_error": "slab_pc_error",
+                         "not_saved": "slab_page_not_saved",
                          "malformed": "slab_grade_malformed"}[outcome])
                 return None
         elif lp_candidate:
@@ -698,7 +759,8 @@ class Scanner:
             outcome = self._lp_reference(deal)
             if outcome != "ok":
                 self.reporter.add_unpriced(listing, "LP: " + outcome)
-                st.bump({"no_reference": "lp_no_reference", "pc_error": "lp_pc_error"}[outcome])
+                st.bump({"no_reference": "lp_no_reference", "pc_error": "lp_pc_error",
+                         "not_saved": "lp_page_not_saved"}[outcome])
                 return None
         if deal.margin < s.min_gross_margin:
             st.bump("below_discount")
@@ -715,8 +777,12 @@ class Scanner:
             else:
                 try:
                     url = product_page_url(deal.product.name, deal.product.number,
-                                           deal.product.set_name, cache_dir=s.pc_cache_dir,
-                                           variants=self._listing_variants(listing))
+                                           deal.product.set_name, **self._pc_source(listing))
+                except PcPageNotSaved as exc:
+                    link_failed = True
+                    st.bump("raw_page_not_saved" if s.raw_plausibility else "pc_link_missing")
+                    if s.raw_plausibility:
+                        self._want_page(deal, exc, check_only=True)
                 except PcError as exc:
                     link_failed = True
                     self._pc_link_errors += 1

@@ -113,17 +113,21 @@ FUNNEL_LABELS = [
     ("slab_no_reference", "Slabs sem vendas comparáveis (mesma certificadora+nota+variante) "
                           "— sem referência"),
     ("slab_pc_error", "Slabs com ERRO na fonte PriceCharting (rede/bloqueio/layout)"),
+    ("slab_page_not_saved", "Slabs SEM AVALIAÇÃO: falta salvar a página do PriceCharting"),
     ("slab_grade_malformed", "Slabs com nota ilegível"),
     ("lp_prefilter", "Raw LP acima do pré-filtro (COMC > ref NM × (1 − desconto mín.))"),
     ("lp_no_reference", "Raw LP sem ≥3 vendas LP comparáveis — sem referência"),
     ("lp_pc_error", "Raw LP com ERRO na fonte PriceCharting"),
+    ("lp_page_not_saved", "Raw LP SEM AVALIAÇÃO: falta salvar a página do PriceCharting"),
     ("below_discount", "Descartadas: desconto abaixo do mínimo"),
     ("grading_pc_error", "Grading: ERRO na fonte PriceCharting (rede/bloqueio/layout)"),
+    ("grading_page_not_saved", "Grading SEM AVALIAÇÃO: falta salvar a página do PriceCharting"),
     ("grading_no_page", "Grading: sem página da carta/variante no PriceCharting"),
     ("grading_no_top_reference", "Grading: nota máxima sem venda comparável — sem referência"),
     ("grading_top_below_cost", "Grading: nem a nota máxima paga o custo total (COMC + graduar)"),
     ("pc_link_missing", "Raw aprovadas sem página no PriceCharting (link [referência] = TCGplayer)"),
     ("pc_link_error", "Raw aprovadas com ERRO na fonte PriceCharting ao buscar o link (= TCGplayer)"),
+    ("raw_page_not_saved", "Raw aprovadas sem conferência: falta salvar a página do PriceCharting"),
     ("raw_plausibility_ok", "Raw aprovadas com plausibilidade (mediana de vendas de carta solta) calculada"),
     ("raw_plausibility_missing", "Raw aprovadas sem ≥3 vendas de carta solta para plausibilidade"),
     ("raw_plausibility_error", "Raw aprovadas com ERRO na fonte PriceCharting na plausibilidade"),
@@ -470,7 +474,7 @@ class Reporter:
         self.settings.results_dir.mkdir(parents=True, exist_ok=True)
 
     def add_unpriced(self, listing, reason: str) -> None:
-        reason = reason.replace("no_reference", "sem vendas comparáveis suficientes").replace("pc_error", "fonte de vendas indisponível").replace("malformed", "nota não reconhecida")
+        reason = reason.replace("no_reference", "sem vendas comparáveis suficientes").replace("pc_error", "fonte de vendas indisponível").replace("not_saved", "falta salvar a página do PriceCharting").replace("malformed", "nota não reconhecida")
         self.unpriced[listing.url] = {
             "card_number": f"{listing.raw_name} {listing.number_hint or ''}".strip(),
             "set": listing.set_hint or "", "condition": listing.condition,

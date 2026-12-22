@@ -85,6 +85,11 @@ COMC (set-path browse, 2 passadas por set: cartas soltas + slabs)
   cache do dia. Erro interno numa listagem é contado (`listing_errors`) e pulado; o JSON
   `_latest` é gravado SEMPRE (`finally`), e em `--group all` um grupo quebrado não
   cancela os seguintes.
+- **PriceCharting recusa programas desde outubro de 2026** (checagem contra robôs). Não contornar:
+  nada de navegador automático nele. `--paginas-salvas PASTA` lê as páginas que o operador
+  abriu e salvou no Chrome (`saved_pages.py`, mesmo formato do eBay) e grava `PASTA/abrir.html`
+  com o que falta. Página que falta → `*_page_not_saved` no funil e `FALTARAM PREÇOS` na
+  entrega, sem suspender as outras cartas. Passo a passo em `docs/PAGINAS_SALVAS.md`.
 - **Só dados do dia**: sem cursor de retomada; snapshot tcgcsv re-baixado a cada run;
   cache PriceCharting em `.cache/pc/<AAAA-MM-DD>/`. Cada run começa do zero.
 - Roda **grátis**, no PC do operador, via Chrome real **headful** (patchright resolve o
@@ -204,7 +209,7 @@ carta, corta antes do PriceCharting); `--max-selected N` (encerra o set após N
 listagens dos idiomas selecionados; `--max-english` é alias legado; 0 = todas);
 `--raw-only` / `--slabs-only`; `--iconic-only` / `--all-pokemon`; `--chase-only`;
 `--min-confidence`; `--max-pages`; `--max-run-seconds`; `--interval`; `--top-n`;
-`--grading` (+ `--grader PSA|CGC`, `--grading-cost`) — ver "Modo grading".
+`--paginas-salvas PASTA` (ver abaixo); `--grading` (+ `--grader PSA|CGC`, `--grading-cost`) — ver "Modo grading".
 Outros subcomandos: `list-groups`, `validate-slugs [--revalidate]`, `warm`, `capture`.
 `--headful`/`--restart` são aceitos por compatibilidade e não fazem nada (sempre
 headful; sempre do zero).
@@ -262,7 +267,7 @@ Configuração por env (`.env.example` lista tudo): `MIN_DISCOUNT_PERCENT`,
 ## Testes
 
 ```bash
-python -m pytest tests/    # 464 testes — offline, sem rede, sem browser
+python -m pytest tests/    # 495 testes — offline, sem rede, sem browser
 ```
 
 `tests/fixtures/` traz páginas REAIS: vitrine ungraded (2026-06-08), duas vitrines
@@ -288,6 +293,7 @@ comc_scanner/
   pricecharting_client.py                    mediana de vendas comparáveis (slab por nota exata; raw LP) + plausibilidade raw + guardas nome/número/set
   margin.py              desconto (ref − comc)/ref
   ranking.py             métricas (desconto, ROI bruto, spread) + ordem de ranking
+  saved_pages.py         páginas do PriceCharting salvas à mão (--paginas-salvas)
   reporter.py            tabela canônica + classify_row (OK/MATCH_REVIEW) + JSON/CSV + funil
   models.py              dataclasses (listing com grade, deal com pokemon/ref_source/status)
 comc_summary.py          ENTREGA canônica (JSON → markdown, 2 baldes, funil)
@@ -299,7 +305,7 @@ results/                 saídas (gitignored)
 
 - Código = **branch + PR**; nunca push direto na `main`.
 - Dados de scan, `.env`, caches e perfis de navegador não entram no repo.
-- Versão: **0.6.0** (`pyproject.toml` + `CHANGELOG.md`, 2026-12-22).
+- Versão: **0.7.0** (`pyproject.toml` + `CHANGELOG.md`, 2026-12-22).
 
 
 ## Autonomia do Claude (operador, 30/11/2026)

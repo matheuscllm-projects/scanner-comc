@@ -122,6 +122,10 @@ def _add_scan_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--max-pages", type=int, help="máx. de páginas COMC por set/passada (0=todas)")
     p.add_argument("--max-run-seconds", type=int, help="orçamento de tempo (0=ilimitado)")
     p.add_argument("--interval", type=int, help="segundos entre flushes parciais")
+    p.add_argument("--paginas-salvas", metavar="PASTA",
+                   help="lê os preços do PriceCharting das páginas que VOCÊ abriu e salvou no Chrome "
+                        "nesta pasta (ex.: data/pricecharting), sem acessar o site; o que falta sai "
+                        "em PASTA/abrir.html")
     # Compatibilidade com a skill/comandos antigos: o scan é SEMPRE headful e SEMPRE
     # começa do zero (sem cursor) — as flags são aceitas e não fazem nada.
     p.add_argument("--headful", action="store_true", help=argparse.SUPPRESS)
@@ -130,6 +134,32 @@ def _add_scan_args(p: argparse.ArgumentParser) -> None:
 
 def _group_range() -> str:
     return f"{min(VALID_GROUP_NUMBERS)}-{max(VALID_GROUP_NUMBERS)}"
+
+
+def _write_pages_todo(scanner) -> None:
+    """Modo páginas salvas: avisa os arquivos recusados e grava a lista do que falta abrir."""
+    pages = scanner.saved_pages
+    refused = list(pages.rejected.items())
+    for name, why in refused[:5]:
+        print(f"AVISO: arquivo ignorado, {name}: {why}")
+    if len(refused) > 5:
+        print(f"AVISO: mais {len(refused) - 5} arquivo(s) ignorado(s) na pasta.")
+    if not scanner.stats["seen"]:
+        print("A busca não chegou a avaliar cartas; a lista abrir.html anterior foi mantida.")
+        return
+    items, total, keys = scanner.pages_to_save()
+    try:
+        target = pages.write_todo(items)  # regrava: lista velha pediria página já salva
+        pages.mark_asked(keys)
+    except OSError as exc:
+        print(f"AVISO: não consegui gravar a lista abrir.html ({type(exc).__name__}). "
+              "Feche o arquivo e rode de novo.")
+        return
+    if not items:
+        print("Páginas do PriceCharting: nada a salvar.")
+        return
+    extra = f" (as {len(items)} primeiras; há {total} ao todo)" if total > len(items) else ""
+    print(f"FALTA SALVAR {len(items)} página(s) do PriceCharting{extra}. Abra no Chrome: {target.resolve()}")
 
 
 def _parse_group(value: str | None) -> list[int] | None:
@@ -191,6 +221,10 @@ def _apply_overrides(settings, args) -> None:
         settings.grading_cost_usd = args.grading_cost
     if getattr(args, "grading", False):
         _apply_grading_mode(settings, args)
+    if getattr(args, "paginas_salvas", None) is not None:
+        if not args.paginas_salvas.strip():
+            raise ValueError("--paginas-salvas precisa do nome da pasta")
+        settings.saved_pages_dir = args.paginas_salvas.strip()
     settings.comc_headless = False  # Cloudflare da COMC só limpa em navegador com janela
 
 
@@ -245,6 +279,8 @@ def _resolve_era(args, settings, group: int | None = None) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")  # nome de carta fora do cp1252 não derruba o aviso
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "list-groups":
@@ -281,7 +317,21 @@ def main(argv: list[str] | None = None) -> int:
         groups = _parse_group(args.group)
     except argparse.ArgumentTypeError as exc:
         parser.error(str(exc))
-    scanner = Scanner(settings)
+    try:
+        scanner = Scanner(settings)
+    except (OSError, ValueError) as exc:  # --paginas-salvas aponta para algo que não é pasta
+        parser.error(str(exc))
+    if not settings.saved_pages_dir:
+        return _scan(scanner, settings, args, groups)
+    print(f"Páginas do PriceCharting lidas da pasta {scanner.saved_pages.folder.resolve()}: "
+          f"{len(scanner.saved_pages)}")
+    try:
+        return _scan(scanner, settings, args, groups)
+    finally:
+        _write_pages_todo(scanner)
+
+
+def _scan(scanner, settings, args, groups: list[int] | None) -> int:
     # Modo grading grava em arquivo próprio (`comc_deals_grading_<escopo>_latest.json`):
     # nunca sobrescreve o resultado do scan de arbitragem do mesmo escopo.
     prefix = "grading_" if settings.grading_mode else ""

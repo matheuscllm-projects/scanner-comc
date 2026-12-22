@@ -23,3 +23,6 @@ HANDOFF.md
 
 # Run logs (detached runners write here; UTF-16 from PowerShell *>>)
 logs/
+
+# PriceCharting pages saved by hand (--paginas-salvas); may show the logged-in account name
+data/
