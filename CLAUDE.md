@@ -127,7 +127,7 @@ COMC (só a passada de cartas soltas, condição NM exata)
   tabela.
 - **Status**: `OK` = carta identificada (confiança ≥ 0.90), valor cru `market`, nota
   máxima com ≥3 vendas, censo utilizável e valor esperado ≥ 0. `MATCH_REVIEW` com
-  motivo: `confiança<x`, `cru:mid|low`, `vendas<3(n=…)`, `censo: <motivo>`,
+  motivo: `confiança<x`, `cru:mid|low`, `cru:market÷médio(m)`, `vendas<3(n=…)`, `censo: <motivo>`,
   `censo-CGC-aproximado`, `VE<0`, `retorno-extremo(≥300%)`. Notas que não mudam o
   status: `baixa-liquidez(365d)`, `2ª-nota-sem-ref`.
 - **Limites declarados na entrega (não esconder):** a taxa do censo é HISTÓRICA (quem
@@ -172,7 +172,9 @@ Vendas/mês | Cópias COMC | Pokémon | Carta | Set | Tipo | Ref | Conf | Status
    - `Tipo` = `Raw NM|LP` (EX-NM só na revisão sem preço) ou a nota (`PSA 10`, `CGC 10 Pristine`, `BGS 10 Black Label`);
    - `Ref` = `TCG market|mid|low` ou `PC vendas <nota|LP> (n=…, mês..mês)`;
    - `Status` = `OK` ou `MATCH_REVIEW · motivos` (confiança <0.90, `preço:mid/low`,
-     `vendas<3(n=…)`, `coluna÷vendas`, `TCG÷vendas-raw(m)`, `impressão≠ref(…)`, `versão-especial(…)`, `desconto-extremo(≥N%)`)
+     `vendas<3(n=…)`, `coluna÷vendas`, `TCG÷vendas-raw(m)`, `impressão≠ref(…)`, `versão-especial(…)`,
+     `market÷médio(m)`, `market÷menor-anúncio(m)`, `desconto-extremo(≥N%)`); notas que não
+     rebaixam: `TCGplayer-a-partir-de(m)`, `sem-checagem-de-vendas`
      + nota `baixa-liquidez(365d)`;
    - `Links` = `[oferta](COMC) · [referência](página da carta no PriceCharting — raw, LP e slab;
      raw cai no TCGplayer se a carta não tiver página no PC ou se a fonte falhar)`. O PREÇO raw segue o TCGplayer market.
@@ -247,11 +249,20 @@ Configuração por env (`.env.example` lista tudo): `MIN_DISCOUNT_PERCENT`,
   `EXTREME_DISCOUNT_PERCENT` (default 60; 0 desliga) → `MATCH_REVIEW ·
   desconto-extremo`, nunca descartado. Os dois valores viajam no JSON do run e a
   entrega os reusa (`comc_summary.py` nunca reclassifica com outro limiar).
+- **Referência duvidosa (raw NM, 2026-12-22)**: o market do TCGplayer é comparado com os
+  outros dois preços do próprio TCGplayer (`reference_doubts` em `reporter.py`, sem rede).
+  Market > 1,4× o preço médio dos anúncios (mid) → `MATCH_REVIEW · market÷médio(m)`; market >
+  2× o menor anúncio (low) → `MATCH_REVIEW · market÷menor-anúncio(m)`, que em set
+  antigo (eras `vintage` e `middle`, até 2019) é só nota: a cópia mais barata costuma ser
+  estragada. Em set recente, menor anúncio igual ou abaixo do preço da COMC → nota
+  `TCGplayer-a-partir-de(m)`. O low não diz a condição da
+  cópia: é sinal, nunca referência. Checagem com vendas do PriceCharting que não rodou →
+  nota `sem-checagem-de-vendas`. Cortes ainda não calibrados com uma rodada real.
 
 ## Testes
 
 ```bash
-python -m pytest tests/    # 447 testes — offline, sem rede, sem browser
+python -m pytest tests/    # 464 testes — offline, sem rede, sem browser
 ```
 
 `tests/fixtures/` traz páginas REAIS: vitrine ungraded (2026-06-08), duas vitrines
@@ -288,7 +299,7 @@ results/                 saídas (gitignored)
 
 - Código = **branch + PR**; nunca push direto na `main`.
 - Dados de scan, `.env`, caches e perfis de navegador não entram no repo.
-- Versão: **0.5.2** (`pyproject.toml` + `CHANGELOG.md`, 2026-12-22).
+- Versão: **0.6.0** (`pyproject.toml` + `CHANGELOG.md`, 2026-12-22).
 
 
 ## Autonomia do Claude (operador, 30/11/2026)
