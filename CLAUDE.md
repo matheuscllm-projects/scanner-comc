@@ -139,10 +139,9 @@ COMC (só a passada de cartas soltas, condição NM exata)
 - **Custo de tempo**: 1 busca + 1 página do PriceCharting por carta identificada
   (~3 s cada; uma página de 96 anúncios levou ~4 min na prova de 2026-11-16).
   Restrinja com `--group`/`--sets`, `--iconic-only`, `--chase-only`, `--max-selected`.
-- **Sets sem página no PriceCharting por nome**: `XY Base Set`, `SM Base Set`,
-  `Pokemon GO` e os subsets (Trainer Gallery, Shiny Vault, Radiant Collection,
-  Galarian Gallery) ainda não casam o console — saem em `grading_no_page`. A v0.5.0
-  corrigiu os sets `XY - …`/`SM - …` (ver CHANGELOG).
+- **Nome do console no PriceCharting**: `XY Base Set`, `SM Base Set` e os subsets (Trainer
+  Gallery, Shiny Vault, Radiant Collection, Galarian Gallery) usam o mesmo resolvedor dos
+  slabs desde a v0.5.2. O que ainda não casar sai em `grading_no_page`.
 
 ```bash
 python -m comc_scanner scan --group 9 --grading                    # PSA, teto US$100, sem piso
@@ -173,7 +172,7 @@ Vendas/mês | Cópias COMC | Pokémon | Carta | Set | Tipo | Ref | Conf | Status
    - `Tipo` = `Raw NM|LP` (EX-NM só na revisão sem preço) ou a nota (`PSA 10`, `CGC 10 Pristine`, `BGS 10 Black Label`);
    - `Ref` = `TCG market|mid|low` ou `PC vendas <nota|LP> (n=…, mês..mês)`;
    - `Status` = `OK` ou `MATCH_REVIEW · motivos` (confiança <0.90, `preço:mid/low`,
-     `vendas<3(n=…)`, `coluna÷vendas`, `TCG÷vendas-raw(m)`, `impressão≠ref(…)`, `desconto-extremo(≥N%)`)
+     `vendas<3(n=…)`, `coluna÷vendas`, `TCG÷vendas-raw(m)`, `impressão≠ref(…)`, `versão-especial(…)`, `desconto-extremo(≥N%)`)
      + nota `baixa-liquidez(365d)`;
    - `Links` = `[oferta](COMC) · [referência](página da carta no PriceCharting — raw, LP e slab;
      raw cai no TCGplayer se a carta não tiver página no PC ou se a fonte falhar)`. O PREÇO raw segue o TCGplayer market.
@@ -230,7 +229,10 @@ Configuração por env (`.env.example` lista tudo): `MIN_DISCOUNT_PERCENT`,
   acento). Slug com acento ou inexistente cai numa **categoria-pai** (o ano inteiro) e
   mistura sets — foi assim com o Neo Revelation antigo (paginação infinita) e com
   `Pokémon_EX_Hidden_Legends`. `validate-slugs` só valida se ≥80% da página 1 for do
-  próprio set (`page1_own_share` no catálogo); a guarda de paginação é a segunda rede.
+  próprio set (`page1_own_share` no catálogo). Todo scan repete essa conferência
+  (`Scanner._own_pages`): caminho reprovado → `alt_slugs` → set contado como não varrido.
+  `provisional: true` = caminho provável, ainda não aberto ao vivo (hoje Platinum,
+  HeartGold SoulSilver e Silver Tempest; rodar `validate-slugs` confirma e limpa a marca).
 - **Lista de Pokémon fora do código** (`iconic_pokemon.csv`); nada hardcoded.
 - **Referência de slab = PriceCharting por nota**; TCGplayer não precifica slab.
 - **Sinalização, nunca troca de preço (2026-09-06):** (a) **plausibilidade raw NM** —
@@ -248,7 +250,7 @@ Configuração por env (`.env.example` lista tudo): `MIN_DISCOUNT_PERCENT`,
 ## Testes
 
 ```bash
-python -m pytest tests/    # 416 testes — offline, sem rede, sem browser
+python -m pytest tests/    # 435 testes — offline, sem rede, sem browser
 ```
 
 `tests/fixtures/` traz páginas REAIS: vitrine ungraded (2026-06-08), duas vitrines

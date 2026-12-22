@@ -93,6 +93,7 @@ FUNNEL_LABELS = [
     ("skip_raw_in_slab", "Ignoradas: solta na passada de slabs"),
     ("skip_grade_unparsed", "Ignoradas: nota do slab não reconhecida"),
     ("skip_grade_out_of_scope", "Ignoradas: nota fora do escopo"),
+    ("skip_other_set", "Ignoradas: carta de OUTRO set na mesma vitrine"),
     ("skip_condition", "Ignoradas: condição fora do permitido (NM em todas as eras; "
                        "EX-NM vai para revisão sem preço; LP só com referência LP)"),
     ("skip_language", "Ignoradas: idioma não selecionado"),
@@ -127,6 +128,7 @@ FUNNEL_LABELS = [
     ("listing_errors", "Listagens com erro interno (puladas)"),
     ("reference_errors", "FONTE DE PREÇO (TCGplayer/tcgcsv) FORA DO AR — grupo não varrido"),
     ("sets_wrong_path", "Sets NÃO varridos: caminho do catálogo aponta para outro set"),
+    ("sets_empty", "Sets com a vitrine VAZIA na COMC (conferir o caminho do catálogo)"),
     ("sets_without_reference", "Sets SEM nenhuma fonte de preço (cartas não avaliadas)"),
     ("comc_errors", "Sets/passadas que a COMC bloqueou ou não carregou"),
     ("comc_aborted", "RUN ABORTADO (browser fechado / COMC inacessível) — sets restantes não varridos"),
@@ -185,6 +187,8 @@ def classify_row(row: dict, trust: float = TRUST_CONFIDENCE,
       carta solta (plausibilidade; o preço NÃO é trocado);
     - `impressão≠ref(…)`   — raw NM: oferta e referência são impressões diferentes (1st
       edition, reverse, shadowless, cosmos, staff, prerelease, jumbo…);
+    - `versão-especial(…)` — a oferta é uma versão da carta que a referência não nomeia
+      ("Pokemon League", "#49.2"): raw, LP e slab;
     - `desconto-extremo(≥N%)` — desconto ≥ `extreme_pct`: bom demais, revisar (nunca descartar).
     Baixa liquidez (≥3 vendas só em 365 dias) NÃO entra aqui — é nota (`row_notes`).
     """
@@ -223,6 +227,8 @@ def classify_row(row: dict, trust: float = TRUST_CONFIDENCE,
         reasons.append("ref~proxy")
     elif source == _LEGACY_COLUMN_SOURCE:
         reasons.append("ref=coluna(antigo)")
+    if row.get("card_variation"):
+        reasons.append(f"versão-especial({row['card_variation']})")
     if source == "tcgplayer" and row.get("ref_variant_issue"):
         reasons.append(f"impressão≠ref({row['ref_variant_issue']})")
     raw_med = _float_or_none(row.get("raw_sales_median"))

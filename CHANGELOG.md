@@ -8,9 +8,17 @@
   Undaunted, Triumphant e Call of Legends viravam *HeartGold SoulSilver*; subsets (Trainer
   Gallery, Shiny Vault, Radiant/Classic Collection, Galarian Gallery) viravam o set-pai.
 - **Caminho do catálogo de outro set**: "Platinum" → Arceus, "HeartGold SoulSilver" →
-  Unleashed, "SWSH12: Silver Tempest" → Trainer Gallery. Agora não são varridos com o preço
-  errado e aparecem no funil/cobertura; o slug certo precisa de conferência ao vivo
-  (`validate-slugs`).
+  Unleashed, "SWSH12: Silver Tempest" → Trainer Gallery. Trocados pelos endereços vistos em
+  busca na web, marcados `provisional` (ainda não abertos ao vivo; `validate-slugs` confirma).
+- **Guarda da página 1**: em todo scan, se menos de 80% da primeira página for do próprio set, o
+  caminho é recusado; tenta o alternativo (`alt_slugs`) ou conta o set como não varrido. Carta
+  de outro set na mesma vitrine é pulada, nunca comparada com o preço deste.
+- **Slabs cortados no meio**: o fim do set era decidido pelo id da CARTA; uma página só com
+  cartas já vistas em outra nota parecia repetida e os slabs mais baratos não eram lidos.
+- **Número com versão** ("#111.1" vira "/1111/" no endereço): a carta não era identificada.
+  Versão especial ("Pokemon League", "#49.2") → `versão-especial(…)`, MATCH_REVIEW.
+- **Mesmo número, outro nome** (Leafeon × Flareon) saía com confiança 0.95 → agora MATCH_REVIEW.
+- "Non-Holo" era lido como holo. A plausibilidade raw passou a ignorar lotes.
 - **Mesmo número, variante diferente** ("Eevee" × "Eevee (Master Ball Pattern)"): empate de
   nome pegava a primeira da lista. Indecidível → referência mais barata + MATCH_REVIEW.
 - `impressão≠ref(…)`: oferta e referência raw de impressões diferentes (1st edition, reverse,
@@ -23,7 +31,7 @@
 cartas"; página que não carrega ganha 1 nova tentativa e depois conta como set incompleto; 3
 sets bloqueados seguidos saem com código 2; fonte de preço fora do ar grava `_latest` vazio
 (antes o resultado do run anterior ficava no lugar); sets sem fonte de preço, nomes de set
-desconhecidos e run parado no meio aparecem no funil/cobertura.
+desconhecidos, set com vitrine vazia e run parado no meio aparecem no funil/cobertura.
 
 **Entrega:** colunas `Desconto%` → `Margem venda %` e `ROI bruto%` → `ROI aquisição %` (só o
 nome; conta, corte e chaves do JSON iguais).

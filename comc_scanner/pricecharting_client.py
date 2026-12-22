@@ -497,8 +497,8 @@ def ungraded_sales(sales: list[dict], variants: frozenset[str] = frozenset()) ->
     out = []
     for s in sales:
         t = s["title"]
-        if s.get("price", 0) <= 0 or _LANG_NOISE.search(t):
-            continue
+        if s.get("price", 0) <= 0 or _LANG_NOISE.search(t) or _NOISE_SALE_RE.search(t):
+            continue  # lote/selado inflava ou derrubava a mediana de plausibilidade
         if _ANY_GRADE_RE.search(t) or _BARE_GRADER_RE.search(t):
             continue
         if variant_tokens(t) != variants:

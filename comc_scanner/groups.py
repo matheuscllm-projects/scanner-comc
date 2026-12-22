@@ -273,13 +273,20 @@ def group_era(n: int) -> str:
     return SCAN_GROUPS[n].era
 
 
+def is_scannable(info) -> bool:
+    """Entra no scan: caminho validado ao vivo, ou `provisional` (provável, ainda não
+    conferido): nesse caso a guarda da página 1 decide na hora (``Scanner._own_pages``)."""
+    return isinstance(info, dict) and bool(info.get("slug")) and \
+        bool(info.get("validated") or info.get("provisional"))
+
+
 def validated_catalog_sets(path: Path | None = None) -> set[str]:
-    """Set names with ``validated: true`` in comc_set_slugs.json (the scan universe)."""
+    """Set names with ``validated: true`` (or `provisional`) in comc_set_slugs.json (the scan universe)."""
     raw = json.loads((path or _SLUGS_PATH).read_text(encoding="utf-8"))
     return {
         name
         for name, info in raw.items()
-        if not name.startswith("_") and isinstance(info, dict) and info.get("validated")
+        if not name.startswith("_") and is_scannable(info)
     }
 
 

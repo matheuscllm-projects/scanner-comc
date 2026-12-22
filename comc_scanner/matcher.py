@@ -1,7 +1,7 @@
 """Match a COMC listing to a TCGCSV product with an explicit confidence tier.
 
 Tiers (confidence):
-  T1 0.95  set + collector number exact (unique)
+  T1 0.95  set + collector number exact (unique; 0.85 = nome só parecido, MATCH_REVIEW)
   T1'0.90  set + number, multiple variants -> disambiguated by name/qualifier
            (0.85 = variante indecidível -> referência mais barata, MATCH_REVIEW)
   T2 0.85  set known, number present but no exact hit, name fuzzy >= 90 and clearly ahead of runner-up
@@ -16,7 +16,7 @@ from .config import Settings
 from .margin import gross_margin
 from .models import ComcListing, Deal, TcgCard, TcgPrice
 from .normalize import (
-    fuzzy_ratio, normalize_name, parse_number, parse_set_total, subtype_hint,
+    fuzzy_ratio, is_non_holo, normalize_name, parse_number, parse_set_total, subtype_hint,
 )
 from .pricecharting_client import variant_tokens
 from .tcg_index import TcgIndex
@@ -27,6 +27,17 @@ _PRODUCT_VARIANTS = frozenset({"shadowless", "staff", "prerelease", "cosmos", "e
                                "signed", "metal", "jumbo", "custom"})
 _QUALIFIER_RE = re.compile(r"\(([^)]*)\)?")
 _NAME_TIE = 3.0  # nomes a menos de 3 pontos do melhor são empate
+# Palavras que não distinguem um padrão do outro: a COMC escreve "Master Ball Mirror Foil"
+# onde o TCGplayer escreve "(Master Ball Pattern)".
+_GENERIC_QUALIFIERS = frozenset({"pattern", "mirror", "foil", "holo", "reverse"})
+_NAME_SURE = 80.0  # abaixo disto (e sem um nome contido no outro) é provável outra carta
+
+
+def _same_name(a: str, b: str, score: float) -> bool:
+    """Nomes seguramente da mesma carta: parecidos (≥80) ou um contido no outro
+    ("Special Art Rare - Zapdos ex" ⊃ "Zapdos ex"). "Leafeon" × "Flareon" dá 71."""
+    ta, tb = set(a.split()), set(b.split())
+    return score >= _NAME_SURE or bool(ta and tb and (ta <= tb or tb <= ta))
 
 
 def _set_total_ok(listing_number: str | None, product_number: str | None) -> bool:
@@ -92,7 +103,8 @@ def _pick_variant(
 
     def rank(card: TcgCard) -> int:
         quals = {t for q in _QUALIFIER_RE.findall(card.product.name)
-                 for t in normalize_name(q).split() if not t.isdigit()}
+                 for t in normalize_name(q).split()
+                 if not t.isdigit() and t not in _GENERIC_QUALIFIERS}
         return 1 if not quals else (2 if quals <= said else 0)
 
     tied = [c for s, c in scored if best - s < _NAME_TIE]
@@ -115,9 +127,20 @@ def _variant_issue(listing: ComcListing, card: TcgCard, sub_type: str) -> str:
     for token, in_ref in (("1st", "1st" in sub), ("reverse", "reverse" in sub)):
         if (token in said) != in_ref:
             out.append(f"{token} só na {'referência' if in_ref else 'oferta'}")
+    if is_non_holo(_signal(listing)) and "holo" in sub:
+        out.append("non-holo só na oferta")
     covered = variant_tokens(f"{card.product.name} {card.product.set_name}")
     out.extend(f"{t} só na oferta" for t in sorted((said & _PRODUCT_VARIANTS) - covered))
     return ", ".join(out)
+
+
+def _variation_issue(listing: ComcListing, card: TcgCard) -> str:
+    """Versão especial da oferta (``listing.variation``) que o produto não nomeia, ou "".
+    1st/staff/prerelease… ficam fora: já são conferidas token a token (``variant_tokens``)."""
+    if variant_tokens(listing.variation):
+        return ""
+    said = set(normalize_name(listing.variation).split()) - _GENERIC_QUALIFIERS
+    return listing.variation if said - set(normalize_name(card.product.name).split()) else ""
 
 
 def _build_deal(
@@ -136,7 +159,8 @@ def _build_deal(
         return Deal(listing=listing, product=card.product,
                     price=TcgPrice(product_id=card.product.product_id, sub_type=prefer),
                     tcg_reference=0.0, price_field_used="", sub_type_used=prefer,
-                    margin=float("-inf"), match_confidence=confidence, match_reason=reason)
+                    margin=float("-inf"), match_confidence=confidence, match_reason=reason,
+                    card_variation=_variation_issue(listing, card))
     ref_price, sub_used, field_used = ref
     margin = gross_margin(ref_price, listing.price)
     return Deal(
@@ -150,6 +174,7 @@ def _build_deal(
         match_confidence=confidence,
         match_reason=reason,
         ref_variant_issue=_variant_issue(listing, card, sub_used),
+        card_variation=_variation_issue(listing, card),
     )
 
 
@@ -187,12 +212,18 @@ def match(
                      if _set_total_ok(listing.number_hint, c.product.number)]
         if exact:
             if len(exact) == 1:
-                score = fuzzy_ratio(norm_name, normalize_name(exact[0].product.name))
-                if not norm_name or score >= _NAME_FLOOR:
+                product_name = normalize_name(exact[0].product.name)
+                score = fuzzy_ratio(norm_name, product_name)
+                if not norm_name or _same_name(norm_name, product_name, score):
                     return _build_deal(listing, exact[0], index, settings, 0.95, "set+number exact")
+                if score >= _NAME_FLOOR:  # mesmo número, nome só parecido → MATCH_REVIEW
+                    return _build_deal(listing, exact[0], index, settings, 0.85,
+                                       f"set+number, nome DIFERENTE {score:.0f}")
             else:
                 card, score, ambiguous = _pick_variant(exact, listing, norm_name, index)
                 if score >= _NAME_FLOOR:
+                    ambiguous = ambiguous or not _same_name(
+                        norm_name, normalize_name(card.product.name), score)
                     return _build_deal(
                         listing, card, index, settings, 0.85 if ambiguous else 0.90,
                         f"set+number, {'variante AMBÍGUA' if ambiguous else 'disambiguated by name'} "

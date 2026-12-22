@@ -20,13 +20,16 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+import re
 import signal
 import time
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 from .comc_scraper import ComcAccessError, ComcBlockedError, ComcScraper, _deslug
 from .config import Settings
+from .groups import is_scannable
 from .grading import Grade
 from .grading_mode import build_case, classify_grading_row, effective_cost, plan_for
 from .iconic import match_iconic
@@ -124,6 +127,8 @@ class Scanner:
         self._pc_errors = 0      # falhas SEGUIDAS do PriceCharting
         self._pc_down = False    # ≥PC_MAX_CONSECUTIVE_ERRORS → slabs suspensos no run
         self.aborted = False     # run interrompido (browser fechado / COMC inacessível)
+        self._paths: dict[int, list[str]] = {}  # group_id → caminhos COMC a tentar, em ordem
+        self._catalog_index: TcgIndex | None = None  # só NOMES de todos os sets do catálogo
         self._pc_link_errors = 0  # falhas SEGUIDAS do link [referência] (cosmético)
         self._pc_link_down = False  # ≥PC_LINK_MAX_ERRORS → só o link é suspenso
         try:
@@ -270,6 +275,66 @@ class Scanner:
             hits = sum(1 for L in listings if key <= cls._hint_tokens(L.set_hint))
         return hits / len(listings)
 
+    # Palavras que só dizem tiragem/idioma: "Sun Moon - Base - Reverse Foil" segue sendo SM Base.
+    _HINT_NOISE = re.compile(
+        r"\b(?:reverse|foil|holo(?:foil)?|mirror|1st|edition|shadowless|unlimited|german|french"
+        r"|spanish|italian|portuguese|japanese|korean|chinese|thai|indonesian)\b", re.I)
+
+    @staticmethod
+    def _index_of_names(names) -> TcgIndex:
+        idx = TcgIndex()
+        for i, name in enumerate(names):
+            idx.add_group(i, name, "", [], [])
+        return idx
+
+    def _belongs(self, set_name: str, set_hint: str | None) -> bool:
+        """A listagem é do próprio set? Compara o nome da COMC com TODOS os sets do
+        catálogo: "Pokemon Platinum - Arceus - Base" é Arceus, não Platinum (só procurar
+        "platinum" no texto não bastava). Nome que não casa set nenhum → `own_set_share`."""
+        if self._catalog_index is None:
+            self._catalog_index = self._index_of_names(
+                n for n, i in self._load_slug_catalog().items() if isinstance(i, dict) and i.get("slug"))
+        if not set_hint:
+            return True  # vitrine sem nome de set: sem sinal, vale o caminho aberto
+        real = self._catalog_index.resolve_set(set_hint)
+        if real:
+            return real == normalize_set(set_name)
+        clean = SimpleNamespace(set_hint=self._HINT_NOISE.sub(" ", set_hint or ""))
+        return self.own_set_share(set_name, [clean]) == 1.0
+
+    def _own_pages(self, scraper, ts: TcgSet, year: str, slug: str, graded: bool):
+        """Páginas do set, só se a página 1 for mesmo dele (≥`MIN_OWN_SET_SHARE`).
+
+        Caminho errado na COMC não dá erro: abre OUTRO set ou o ano inteiro, e as cartas
+        seriam comparadas com os preços deste. Aqui o caminho reprovado é trocado pelo
+        alternativo do catálogo (`alt_slugs`); sem nenhum bom, o set sai contado como não
+        varrido. O caminho que serviu na 1ª passada é o único usado na seguinte."""
+        paths = self._paths.setdefault(ts.group_id, [slug])
+        rejected = False
+        for path in list(paths):
+            pages = scraper.iter_listings(
+                search_term=None, era_path=f"{year}/{path}" if year else path,
+                max_pages=self.settings.max_pages_per_set, graded=graded)
+            first = next(pages, None)
+            if first is None:
+                if getattr(scraper, "incomplete", None):
+                    return  # a página falhou: não prova que o caminho está errado
+                continue
+            listings = first[1]
+            share = sum(self._belongs(ts.name, L.set_hint) for L in listings) / max(len(listings), 1)
+            if share < self.MIN_OWN_SET_SHARE:
+                rejected = True
+                log.error("Set '%s': o caminho '%s' abre outro conjunto de cartas (só %.0f%% do "
+                          "próprio set).", ts.name, path, share * 100)
+                paths.remove(path)
+                continue
+            self._paths[ts.group_id] = [path]
+            yield first
+            yield from pages
+            return
+        if rejected:
+            self.stats.bump("sets_wrong_path")
+
     def validate_slugs(self, revalidate: bool = False,
                        catalog_path: Path | None = None) -> dict[str, int]:
         """Live-validate catalog slugs still `validated: false` (page-1 scrape each).
@@ -283,6 +348,7 @@ class Scanner:
             if not name.startswith("_") and isinstance(info, dict) and info.get("slug")
             and (revalidate or not info.get("validated"))
         ]
+        self._catalog_index = self._index_of_names(n for n, _ in slugs.items() if not n.startswith("_"))
         results: dict[str, int] = {}
         if not pending:
             log.info("Slug catalog: nothing pending validation.")
@@ -293,26 +359,32 @@ class Scanner:
             with ComcScraper(self.settings) as scraper:
                 for name, info in pending:
                     year = str(info.get("year", ""))
-                    era_path = f"{year}/{info['slug']}" if year else info["slug"]
-                    count = 0
-                    page1: list = []
+                    count, share = 0, 0.0
+                    era_path = info["slug"]
                     try:
-                        for _page, listings in scraper.iter_listings(
-                            search_term=None, era_path=era_path, max_pages=1,
-                        ):
-                            count = len(listings)
-                            page1 = list(listings)
-                            break
+                        # O caminho principal e, se ele não servir, os prováveis (`alt_slugs`).
+                        for slug in [info["slug"], *info.get("alt_slugs", [])]:
+                            era_path = f"{year}/{slug}" if year else slug
+                            _page, page1 = next(iter(scraper.iter_listings(
+                                search_term=None, era_path=era_path, max_pages=1)), (1, []))
+                            own = round(sum(self._belongs(name, L.set_hint) for L in page1)
+                                        / max(len(page1), 1), 2)
+                            if own >= share and page1:
+                                count, share = len(page1), own
+                            if page1 and own >= self.MIN_OWN_SET_SHARE:
+                                info["slug"] = slug
+                                break
                     except ComcBlockedError:
                         log.warning("Slug '%s' (%s): Cloudflare block; left unvalidated.",
                                     name, era_path)
                         results[name] = -1
                         continue
                     results[name] = count
-                    share = round(self.own_set_share(name, page1), 2)
                     info["page1_own_share"] = share
                     if count > 0 and share >= self.MIN_OWN_SET_SHARE:
                         info["validated"] = True
+                        info.pop("provisional", None)
+                        info.pop("alt_slugs", None)
                         info["validated_at"] = today
                         info["page1_listings"] = count
                         log.info("Slug '%s' OK: %d listings on page 1 (%.0f%% do próprio set).",
@@ -674,10 +746,8 @@ class Scanner:
         "Platinum" com o caminho de Arceus — varrer isso compararia as cartas de um set
         com os preços do outro, e o Platinum de verdade nunca seria lido."""
         names = [n for n, i in slugs.items()
-                 if isinstance(i, dict) and i.get("validated") and i.get("slug")]
-        idx = TcgIndex()
-        for i, name in enumerate(names):
-            idx.add_group(i, name, "", [], [])
+                 if is_scannable(i)]
+        idx = Scanner._index_of_names(names)
         out = {}
         for name in names:
             real = idx.resolve_set(_deslug(slugs[name]["slug"]))
@@ -697,7 +767,7 @@ class Scanner:
         targets = []
         misdirected = self.misdirected_slugs(slugs)
         for tcg_name, info in slugs.items():
-            if not isinstance(info, dict) or not info.get("validated") or not info.get("slug"):
+            if not is_scannable(info):
                 continue
             # EXACT name/alias match only (a containment fallback once paired WotC
             # "Base Set" with "SV01: Scarlet & Violet Base Set" — cross-era FP).
@@ -711,6 +781,7 @@ class Scanner:
                 self.stats.bump("sets_wrong_path")
                 continue
             targets.append((ts, str(info.get("year", "")), info["slug"]))
+            self._paths[ts.group_id] = [info["slug"], *info.get("alt_slugs", [])]
         selected = {t[0].group_id for t in targets}
         missing = [ts.name for ts in all_sets if ts.group_id not in selected]
         # Nome pedido que a fonte de preços não conhece (typo/renomeado): não some calado.
@@ -763,17 +834,21 @@ class Scanner:
             with ComcScraper(s) as scraper:
                 for ts, year, slug in targets:
                     ctx = normalize_set(ts.name)
-                    era_path = f"{year}/{slug}" if year else slug
                     set_yielded = False
+                    failures = self.stats["comc_errors"] + self.stats["sets_wrong_path"]
                     for kind, graded in passes:
                         english_seen = 0  # nome legado: listagens nos idiomas selecionados
                         try:
-                            for _page, listings in scraper.iter_listings(
-                                search_term=None, era_path=era_path,
-                                max_pages=s.max_pages_per_set, graded=graded,
-                            ):
+                            for _page, listings in self._own_pages(scraper, ts, year, slug, graded):
                                 set_yielded = True
                                 for L in listings:
+                                    if index.resolve_set(L.set_hint, ctx) in (None, ctx) and \
+                                            not self._belongs(ts.name, L.set_hint):
+                                        # Carta de um set que não está carregado neste run: nunca
+                                        # herda o preço deste set só por estar na mesma vitrine.
+                                        self.stats.bump("seen")
+                                        self.stats.bump("skip_other_set")
+                                        continue
                                     if self._variant_ok(L):
                                         english_seen += 1
                                     try:
@@ -824,8 +899,13 @@ class Scanner:
                                     return best
                     if set_yielded:
                         consecutive_blocked = 0
+                    elif failures == self.stats["comc_errors"] + self.stats["sets_wrong_path"]:
+                        self.stats.bump("sets_empty")
+                        log.warning("Set '%s': nenhuma carta na vitrine — conferir o caminho '%s'.",
+                                    ts.name, slug)
                     log.info("Scanned set '%s' via slug '%s'.", ts.name, slug)
                     if self._stop:
+                        self.stats.bump("run_stopped_early")
                         break
         except ComcAccessError as exc:
             # Browser fechado / COMC inacessível: o run ABORTA (sets restantes não foram

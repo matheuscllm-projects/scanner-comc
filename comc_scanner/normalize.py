@@ -126,6 +126,13 @@ def parse_set_total(s: str | None) -> str | None:
     return total
 
 
+NON_HOLO_RE = re.compile(r"\bnon[\s-]*(?:holo(?:foil)?|foil)\b", re.I)
+
+
+def is_non_holo(text: str) -> bool:
+    return NON_HOLO_RE.search(text or "") is not None
+
+
 def subtype_hint(listing_name: str, condition: str, rarity: str | None) -> str:
     """Best-guess TCGplayer subtype from a listing's text signals.
 
@@ -134,6 +141,8 @@ def subtype_hint(listing_name: str, condition: str, rarity: str | None) -> str:
     (cheapest available subtype) to avoid overstating margins.
     """
     blob = f"{listing_name} {condition} {rarity or ''}".lower()
+    if is_non_holo(listing_name):  # "Non-Holo" contém "holo": carta de deck, sem brilho
+        blob = f"{NON_HOLO_RE.sub(' ', listing_name.lower())} {condition.lower()}"
     holo = "holo" in blob or "foil" in blob
     if "reverse" in blob:
         return "Reverse Holofoil"
