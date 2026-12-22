@@ -329,6 +329,7 @@ def classify_grading_row(row: dict, trust: float = 0.90) -> tuple[str, list[str]
     Motivos de REVISAR:
     - `confiança<x`           — match carta↔catálogo abaixo do limiar do run;
     - `cru:mid|low`           — valor cru veio de fallback do TCGplayer (não é venda);
+    - `cru:impressão≠ref(…)`  — valor cru é de outra impressão (1st/reverse/jumbo…);
     - `vendas<3(n=…)`         — nota máxima com só 1–2 vendas comparáveis;
     - `censo: <motivo>`       — censo ausente, fino ou incoerente (sem taxa nem VE);
     - `censo-CGC-aproximado`  — o censo CGC não separa 9.5/Pristine;
@@ -345,6 +346,8 @@ def classify_grading_row(row: dict, trust: float = 0.90) -> tuple[str, list[str]
     field = str(row.get("price_field") or "").strip()
     if field and field != "market":
         reasons.append(f"cru:{field}")
+    if row.get("ref_variant_issue"):
+        reasons.append(f"cru:impressão≠ref({row['ref_variant_issue']})")
     n = _num(row, "grading_top_n_sales")
     if n is not None and n < MIN_COMPARABLE_SALES:
         reasons.append(f"vendas<{MIN_COMPARABLE_SALES}(n={int(n)})")

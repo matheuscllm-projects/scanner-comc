@@ -20,7 +20,7 @@ cabeçalho com o funil do scan. Todas as linhas aparecem; links vêm das colunas
 (faixa ≥20% = candidato comercial OK / MATCH_REVIEW); as faixas abaixo
 (15–19,99%, 10–14,99%) são só diagnóstico — NÃO são oportunidade — e saem com
 TODAS as linhas da faixa, status na coluna, mais uma tabela de contagens por
-limiar. Faixa = coluna Desconto% (``margin_pct``).
+limiar. Faixa = coluna Margem venda % (``margin_pct``).
 """
 from __future__ import annotations
 
@@ -339,8 +339,8 @@ def build_markdown(payload: dict, group: int | None = None,
         "`PC vendas <nota|LP> (n=…, mês..mês)` = mediana de ≥3 vendas concluídas da mesma "
         "carta, variante, certificadora e nota (ou LP explícito, para raw LP). "
         "Link [referência] = página da carta no PriceCharting (vendas eBay, gráfico, PSA 10/9) também para cartas soltas; o preço raw continua o TCGplayer market (TCG market|mid|low). "
-        "Desconto% = (ref − COMC)/ref; Spread$ = ref − COMC (bruto, sem taxas); "
-        "ROI bruto% = spread/COMC. "
+        "Margem venda % = (ref − COMC)/ref; Spread$ = ref − COMC (bruto, sem taxas); "
+        "ROI aquisição % = spread/COMC. "
         "Ranking: ROI bruto → desconto % → spread US$ → popularidade do Pokémon. "
         "O scanner reporta dados; não é recomendação de compra._",
         "",

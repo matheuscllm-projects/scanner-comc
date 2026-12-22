@@ -168,12 +168,12 @@ Vendas/mês | Cópias COMC | Pokémon | Carta | Set | Tipo | Ref | Conf | Status
    manualmente) — ambas na ordem do ranking. A formatação de linha tem UMA fonte:
    `comc_scanner/reporter.py` (`render_rows_table`/`render_row_line`/`classify_row`).
 3. **Mostre TODAS as linhas.**
-4. Colunas: `# | Desconto% | ROI bruto% | COMC$ | Ref$ | Spread$ | Pokémon | Carta | Set | Idioma | Tipo | Ref | Conf | Status | Links`
-   (nunca "lucro": Spread$ = ref − COMC bruto, sem taxas; ROI bruto% = spread/COMC)
+4. Colunas: `# | Margem venda % | ROI aquisição % | COMC$ | Ref$ | Spread$ | Pokémon | Carta | Set | Idioma | Tipo | Ref | Conf | Status | Links`
+   (nunca "lucro": Spread$ = ref − COMC bruto, sem taxas; ROI aquisição % = spread/COMC)
    - `Tipo` = `Raw NM|LP` (EX-NM só na revisão sem preço) ou a nota (`PSA 10`, `CGC 10 Pristine`, `BGS 10 Black Label`);
    - `Ref` = `TCG market|mid|low` ou `PC vendas <nota|LP> (n=…, mês..mês)`;
    - `Status` = `OK` ou `MATCH_REVIEW · motivos` (confiança <0.90, `preço:mid/low`,
-     `vendas<3(n=…)`, `coluna÷vendas`, `TCG÷vendas-raw(m)`, `desconto-extremo(≥N%)`)
+     `vendas<3(n=…)`, `coluna÷vendas`, `TCG÷vendas-raw(m)`, `impressão≠ref(…)`, `desconto-extremo(≥N%)`)
      + nota `baixa-liquidez(365d)`;
    - `Links` = `[oferta](COMC) · [referência](página da carta no PriceCharting — raw, LP e slab;
      raw cai no TCGplayer se a carta não tiver página no PC ou se a fonte falhar)`. O PREÇO raw segue o TCGplayer market.
@@ -248,7 +248,7 @@ Configuração por env (`.env.example` lista tudo): `MIN_DISCOUNT_PERCENT`,
 ## Testes
 
 ```bash
-python -m pytest tests/    # 366 testes — offline, sem rede, sem browser
+python -m pytest tests/    # 416 testes — offline, sem rede, sem browser
 ```
 
 `tests/fixtures/` traz páginas REAIS: vitrine ungraded (2026-06-08), duas vitrines
@@ -285,7 +285,7 @@ results/                 saídas (gitignored)
 
 - Código = **branch + PR**; nunca push direto na `main`.
 - Dados de scan, `.env`, caches e perfis de navegador não entram no repo.
-- Versão: **0.5.1** (`pyproject.toml` + `CHANGELOG.md`, 2026-12-01).
+- Versão: **0.5.2** (`pyproject.toml` + `CHANGELOG.md`, 2026-12-22).
 
 
 ## Autonomia do Claude (operador, 30/11/2026)

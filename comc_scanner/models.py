@@ -110,6 +110,8 @@ class Deal:
     raw_sales_median: float | None = None
     raw_sales_n: int = 0
     raw_sales_label: str = ""
+    # Impressão da oferta ≠ da referência raw usada (1st/reverse/jumbo…) → MATCH_REVIEW.
+    ref_variant_issue: str = ""
     status: str = STATUS_OK       # OK | MATCH_REVIEW (match/preço não confiável o bastante)
     review_reasons: tuple[str, ...] = ()
     # Modo grading (2026-11-16): a conta de graduar esta listagem
@@ -159,6 +161,7 @@ class Deal:
             "raw_sales_median": self.raw_sales_median,
             "raw_sales_n": self.raw_sales_n,
             "raw_sales_label": self.raw_sales_label,
+            "ref_variant_issue": self.ref_variant_issue,
             "era": self.era,
             "confidence": round(self.match_confidence, 2),
             "match_reason": self.match_reason,

@@ -349,6 +349,7 @@ class ComcScraper:
         self._pw = None
         self._browser = None
         self._context = None
+        self.incomplete: str | None = None  # motivo de o último iter_listings parar antes do fim
         self._state_path = CACHE_DIR / "browser_state.json"
 
     def __enter__(self) -> "ComcScraper":
@@ -513,6 +514,8 @@ class ComcScraper:
         """
         n = 0
         page_no = start_page
+        retried = False
+        self.incomplete = None
         seen_ids: set[str] = set()
         while True:
             if max_pages and n >= max_pages:
@@ -523,13 +526,19 @@ class ComcScraper:
                 log.error("COMC %s: %d páginas sem fim — teto duro atingido; set abortado "
                           "(slug provavelmente resolve para uma categoria maior).",
                           era_path or search_term, n)
+                self.incomplete = f"teto de {n} páginas"
                 break
             url = build_browse_url(
                 self.settings, search_term=search_term, era_path=era_path, page=page_no,
                 graded=graded,
             )
             try:
-                listings = parse_page(self._fetch_html(url))
+                html = self._fetch_html(url)
+                listings = parse_page(html)
+                if not listings and "searchResultsStats" not in html and "cardexplorer" not in html:
+                    # Desafio do Cloudflare não resolvido (ou erro): a vitrine vazia de
+                    # verdade traz `searchResultsStats`. Isto NÃO é "set sem cartas".
+                    raise ComcBlockedError(f"página {page_no} sem vitrine da COMC: {url}")
             except ComcBlockedError:
                 # Distinct from a genuine empty page: let the caller count consecutive
                 # blocks and trip a circuit breaker (avoids burning credits on a hard block).
@@ -540,7 +549,13 @@ class ComcScraper:
                     # vai carregar — abortar o run com erro, em vez de "varrer" os sets
                     # restantes com 0 listagens (diagnóstico 2026-09-02, grupo 5).
                     raise ComcAccessError(f"browser/contexto fechado: {exc}") from exc
+                if not retried:  # queda passageira de rede: 1 nova tentativa por set/passada
+                    retried = True
+                    log.warning("COMC page %s failed (%s); tentando de novo.", page_no, exc)
+                    time.sleep(1.0)
+                    continue
                 log.warning("COMC page %s failed (%s); stopping this set.", page_no, exc)
+                self.incomplete = str(exc)
                 break
             if not listings:
                 break

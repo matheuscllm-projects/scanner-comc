@@ -745,21 +745,32 @@ def choose_path(paths: list[str], card_name, number, set_label) -> str | None:
 _OWNER_PREFIX = re.compile(r"^(?:\w[\w.]*\s+)?[\w.]+'s\s+", re.I)
 
 
-def _product_path(card_name, number, set_label, cache_dir: str | None = None) -> str | None:
-    """Busca (nome+número+set) → ``choose_path`` (match exato) → path ``/game/...`` ou
-    None. Rede/bloqueio → ``PcError``."""
-    set_name = pc_console_label(set_label)
-    base_name = clean_card_name(card_name)
-    num = norm_number(number)
+def _search_query(card_name, number, set_label) -> str:
+    """Texto da busca: "pokemon <console do PC> <carta> <número>"."""
     head = str(number or "").strip().split("/", 1)[0].strip()
     # número com letras vai CRU na busca ("SV49", "TG04", "H29": 1 resultado exato);
     # só-dígito continua canonizado ("006/165" → "6", cache do dia intacto)
-    qnum = head if re.match(r"^[A-Za-z]", head) else num
-    query = " ".join(p for p in ("pokemon", set_name, base_name, qnum) if p)
+    qnum = head if re.match(r"^[A-Za-z]", head) else norm_number(number)
+    return " ".join(p for p in ("pokemon", pc_console_label(set_label),
+                                clean_card_name(card_name), qnum) if p)
+
+
+def _product_path(card_name, number, set_label, cache_dir: str | None = None,
+                  variants: frozenset[str] = frozenset()) -> str | None:
+    """Busca (nome+número+set) → ``choose_path`` (match exato) → path ``/game/...`` ou
+    None. Rede/bloqueio → ``PcError``. Reverse/1st/shadowless têm página PRÓPRIA no
+    PriceCharting (as vendas ficam lá, não na da carta comum): ela tem preferência."""
+    set_name = pc_console_label(set_label)
+    base_name = clean_card_name(card_name)
+    num = norm_number(number)
+    query = _search_query(card_name, number, set_label)
     body = fetch_page(f"{BASE_URL}/search-products?q={urllib.parse.quote(query)}&type=prices",
                       cache_dir=cache_dir)
     paths = search_card_paths(body)
-    path = choose_path(paths, card_name, number, set_label)
+    path = None
+    if frozenset(variants) & set(_PRINT_VARIANT_SLUG_WORD):
+        path = choose_variant_path(paths, card_name, number, set_label, variants)
+    path = path or choose_path(paths, card_name, number, set_label)
     if not path:
         # O PC omite o dono em sets só de cartas "de alguém" ("kyogre-3" para "Team
         # Aqua's Kyogre", EX Team Magma vs Team Aqua). Só como 2ª tentativa, e sempre
@@ -772,14 +783,15 @@ def _product_path(card_name, number, set_label, cache_dir: str | None = None) ->
     return path
 
 
-def _product_page(card_name, number, set_label, cache_dir: str | None = None) -> tuple[str, str] | None:
+def _product_page(card_name, number, set_label, cache_dir: str | None = None,
+                  variants: frozenset[str] = frozenset()) -> tuple[str, str] | None:
     """Busca (nome+número+set) → ``choose_path`` (match exato, como sempre) → (url, html
     da página da carta), ou None quando nenhum resultado casa. Rede/bloqueio, ou página
     que carregou sem NENHUMA tabela de preço/vendas (layout mudou, bloqueio disfarçado)
     → ``PcError``: é erro de fonte, não "carta sem vendas"."""
     # Uma resolução só (``_product_path``): antes esta função repetia a busca inteira,
     # e toda melhoria de match ficava valendo só para o link, nunca para slab/LP.
-    path = _product_path(card_name, number, set_label, cache_dir=cache_dir)
+    path = _product_path(card_name, number, set_label, cache_dir=cache_dir, variants=variants)
     if not path:
         return None
     url = BASE_URL + path
@@ -845,7 +857,7 @@ def grading_snapshot(card_name, number, set_label, grades, cache_dir: str | None
     set_name = clean_set_name(set_label)
     base_name = clean_card_name(card_name)
     num = norm_number(number)
-    query = " ".join(p for p in ("pokemon", set_name, base_name, num) if p)
+    query = _search_query(card_name, number, set_label)
     body = fetch_page(f"{BASE_URL}/search-products?q={urllib.parse.quote(query)}&type=prices",
                       cache_dir=cache_dir)
     path = choose_variant_path(search_card_paths(body), card_name, number, set_label, variants)
@@ -871,14 +883,15 @@ def grading_snapshot(card_name, number, set_label, grades, cache_dir: str | None
 
 # --- API usada pelo pipeline ---------------------------------------------------
 
-def product_page_url(card_name, number, set_label, cache_dir: str | None = None) -> str | None:
+def product_page_url(card_name, number, set_label, cache_dir: str | None = None,
+                     variants: frozenset[str] = frozenset()) -> str | None:
     """URL da página EXATA da carta no PriceCharting (mesmo match nome+número+set dos
     slabs) — usada como link `[referência]` das cartas soltas (operador 2026-09-02: a
     página do PC é mais informativa: vendas eBay, gráfico, PSA 10/9). O PREÇO raw continua
     sendo o TCGplayer market. Sem match → None (o link cai no TCGplayer); PcError propaga."""
     # Só o path: uma página casada SEM tabelas (lançamento recente) ainda é link válido —
     # o check de tabelas de `_product_page` é para quem precisa de VENDAS (slab/LP).
-    path = _product_path(card_name, number, set_label, cache_dir=cache_dir)
+    path = _product_path(card_name, number, set_label, cache_dir=cache_dir, variants=variants)
     return BASE_URL + path if path else None
 
 
@@ -889,7 +902,7 @@ def graded_reference(card_name, number, set_label, grade, cache_dir: str | None 
     da listagem da COMC. A coluna EXATA da nota, quando a página tem, vai em
     ``column_price`` SÓ como informação: com 0 vendas comparáveis devolve None mesmo que
     a coluna exista (caso Luxray). 1–2 vendas → ``liquidity="thin"`` (MATCH_REVIEW)."""
-    found = _product_page(card_name, number, set_label, cache_dir)
+    found = _product_page(card_name, number, set_label, cache_dir, variants)
     if found is None:
         return None
     url, page = found
@@ -916,7 +929,7 @@ def raw_condition_reference(card_name, number, set_label, condition: str = "LP",
     aceita amostra "thin" (1–2 vendas): sem ≥3 vendas não há referência."""
     if condition != "LP":
         raise ValueError(f"raw_condition_reference: só 'LP' é suportado (recebido {condition!r})")
-    found = _product_page(card_name, number, set_label, cache_dir)
+    found = _product_page(card_name, number, set_label, cache_dir, variants)
     if found is None:
         return None
     url, page = found
@@ -937,7 +950,7 @@ def raw_plausibility(card_name, number, set_label, cache_dir: str | None = None,
     compara as duas e, se divergirem demais, manda a linha para MATCH_REVIEW
     (``reporter.RAW_SALES_DEVIATION_MAX``). Sem página/sem ≥3 vendas → None;
     rede/bloqueio → ``PcError``."""
-    found = _product_page(card_name, number, set_label, cache_dir)
+    found = _product_page(card_name, number, set_label, cache_dir, variants)
     if found is None:
         return None
     url, page = found

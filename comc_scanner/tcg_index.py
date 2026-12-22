@@ -45,7 +45,14 @@ class TcgIndex:
     def has_group(self, group_id: int) -> bool:
         return group_id in self._groups_loaded
 
-    def resolve_set(self, set_hint: str | None) -> str | None:
+    def resolve_set(self, set_hint: str | None, context_set_key: str | None = None) -> str | None:
+        """Set da listagem. ``context_set_key`` = set cujo caminho está sendo varrido.
+
+        O nome da COMC é "Pokemon <Série> - <Set> - <Subset> - Base" e costuma conter o de
+        um set IRMÃO: "Pokemon Base Set 2 - Base" contém "base set"; "Pokemon Platinum -
+        Arceus - Base" contém "platinum". Vence o alias que termina mais à DIREITA (o mais
+        específico) e, no empate, o mais longo. Contexto sem dados na fonte de preço fica
+        sem match — nunca herda o preço do irmão."""
         if not set_hint:
             return None
         key = normalize_set(set_hint)
@@ -53,11 +60,17 @@ class TcgIndex:
             return key
         if key in self.set_name_index:
             return self.set_name_index[key]
+        if context_set_key and context_set_key not in self.by_set:
+            return context_set_key
         # word-boundary containment fallback (short codes excluded; see set_contains)
+        best: tuple[tuple[int, int], str] | None = None
         for alias, canonical in self.set_name_index.items():
-            if set_contains(alias, key):
-                return canonical
-        return None
+            if not set_contains(alias, key):
+                continue
+            rank = (f" {key} ".rfind(f" {alias} ") + len(alias), len(alias)) if len(alias) <= len(key) else (0, 0)
+            if best is None or rank > best[0]:
+                best = (rank, canonical)
+        return best[1] if best else None
 
     def add_group(
         self, group_id: int, set_name: str, abbreviation: str,
@@ -121,6 +134,8 @@ class TcgIndex:
         order: list[str] = []
         if prefer_subtype:
             order.append(prefer_subtype)
+            if prefer_subtype.startswith("1st Edition"):  # outro acabamento, mesma tiragem
+                order.extend(["1st Edition", "1st Edition Holofoil"])
         order.extend(s for s in _SUBTYPE_ORDER if s not in order)
         for sub in order:
             price = card.subtypes.get(sub)

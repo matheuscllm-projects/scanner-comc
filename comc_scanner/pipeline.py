@@ -25,7 +25,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from .comc_scraper import ComcAccessError, ComcBlockedError, ComcScraper
+from .comc_scraper import ComcAccessError, ComcBlockedError, ComcScraper, _deslug
 from .config import Settings
 from .grading import Grade
 from .grading_mode import build_case, classify_grading_row, effective_cost, plan_for
@@ -40,7 +40,7 @@ from .pricecharting_client import (PcError, graded_reference, grading_snapshot, 
                                    variant_tokens)
 from .ranking import sort_key
 from .reporter import Reporter, classify_row
-from .segments import TcgSet, select_sets
+from .segments import TcgSet, select_sets, to_sets
 from .tcg_index import TcgIndex
 from .tcgcsv_client import TcgCsvClient
 from .tcgdex_client import TcgdexClient
@@ -143,6 +143,7 @@ class Scanner:
                 continue
             products, prices = self._fetch_set_data(ts)
             if not products:
+                self.stats.bump("sets_without_reference")
                 continue  # no source could price this set; skip (already logged)
             index.add_group(ts.group_id, ts.name, ts.abbreviation, products, prices)
 
@@ -636,7 +637,8 @@ class Scanner:
             else:
                 try:
                     url = product_page_url(deal.product.name, deal.product.number,
-                                           deal.product.set_name, cache_dir=s.pc_cache_dir)
+                                           deal.product.set_name, cache_dir=s.pc_cache_dir,
+                                           variants=self._listing_variants(listing))
                 except PcError as exc:
                     self._pc_link_errors += 1
                     st.bump("pc_link_error")
@@ -666,6 +668,23 @@ class Scanner:
         return deal
 
     # --- scan ----------------------------------------------------------------
+    @staticmethod
+    def misdirected_slugs(slugs: dict) -> dict[str, str]:
+        """{set do catálogo: set para onde o caminho dele REALMENTE aponta}. Caso real:
+        "Platinum" com o caminho de Arceus — varrer isso compararia as cartas de um set
+        com os preços do outro, e o Platinum de verdade nunca seria lido."""
+        names = [n for n, i in slugs.items()
+                 if isinstance(i, dict) and i.get("validated") and i.get("slug")]
+        idx = TcgIndex()
+        for i, name in enumerate(names):
+            idx.add_group(i, name, "", [], [])
+        out = {}
+        for name in names:
+            real = idx.resolve_set(_deslug(slugs[name]["slug"]))
+            if real and real != normalize_set(name):
+                out[name] = real
+        return out
+
     def _targets(self, era: str) -> list[tuple[TcgSet, str, str]]:
         slugs = self._load_slug_catalog()
         if not slugs:
@@ -676,17 +695,33 @@ class Scanner:
         by_norm = {normalize_set(ts.name): ts for ts in all_sets}
         amap = self._alias_map(all_sets)
         targets = []
+        misdirected = self.misdirected_slugs(slugs)
         for tcg_name, info in slugs.items():
             if not isinstance(info, dict) or not info.get("validated") or not info.get("slug"):
                 continue
             # EXACT name/alias match only (a containment fallback once paired WotC
             # "Base Set" with "SV01: Scarlet & Violet Base Set" — cross-era FP).
             ts = by_norm.get(normalize_set(tcg_name)) or amap.get(normalize_set(tcg_name))
-            if ts is not None:
-                targets.append((ts, str(info.get("year", "")), info["slug"]))
+            if ts is None:
+                continue
+            if tcg_name in misdirected:
+                log.error("Set '%s' NÃO varrido: o caminho do catálogo aponta para '%s'. Corrija o "
+                          "slug em comc_set_slugs.json e rode validate-slugs.",
+                          tcg_name, misdirected[tcg_name])
+                self.stats.bump("sets_wrong_path")
+                continue
+            targets.append((ts, str(info.get("year", "")), info["slug"]))
         selected = {t[0].group_id for t in targets}
         missing = [ts.name for ts in all_sets if ts.group_id not in selected]
-        self.reporter.coverage[era] = {"selected_sets": [t[0].name for t in targets], "without_validated_path": missing}
+        # Nome pedido que a fonte de preços não conhece (typo/renomeado): não some calado.
+        known = {a for ts in to_sets(groups, self.settings)
+                 for a in set_aliases(ts.name) | {normalize_set(ts.abbreviation)}}
+        missing += [n for n in self.settings.set_allowlist if normalize_set(n) not in known]
+        cov = self.reporter.coverage.setdefault(era, {"selected_sets": [], "without_validated_path": []})
+        # Acumula: em `--group all` vários grupos dividem a mesma era.
+        for key, names in (("selected_sets", [t[0].name for t in targets]),
+                           ("without_validated_path", missing)):
+            cov[key].extend(n for n in names if n not in cov[key])
         if missing:
             log.warning("Cobertura parcial do catálogo: %d sets sem caminho COMC validado.", len(missing))
         return targets
@@ -697,13 +732,20 @@ class Scanner:
         cada run começa do zero e só usa dados do dia."""
         s = self.settings
         best = best or BestDeals(s.top_n)
-        targets = self._targets(era)
+        index = TcgIndex()
+        try:
+            targets = self._targets(era)
+            self._ensure_index([t[0] for t in targets], index)
+        except Exception:
+            # Sem fonte de preço não há scan — mas o `_latest` de um run ANTERIOR não pode
+            # ficar no lugar e ser entregue como resultado de hoje.
+            self.stats.bump("reference_errors")
+            self.reporter.flush(best.qualifying(), label, best.low_conf(), stats=self.stats)
+            raise
         if not targets:
             log.error("Nenhum set validado intersecta a era '%s' / allowlist.", era)
             self.reporter.flush(best.qualifying(), label, best.low_conf(), stats=self.stats)
             return best
-        index = TcgIndex()
-        self._ensure_index([t[0] for t in targets], index)
         gate, thr = s.min_match_confidence, s.min_gross_margin
         if s.grading_mode:
             thr = float("-inf")  # sem crivo de desconto: quem decide é a conta da graduação
@@ -757,7 +799,12 @@ class Scanner:
                                     break
                                 if self._stop or (deadline and time.monotonic() >= deadline):
                                     log.info("Budget/stop hit at set '%s' (%s).", ts.name, kind)
+                                    self.stats.bump("run_stopped_early")
                                     return best
+                            if getattr(scraper, "incomplete", None):
+                                self.stats.bump("comc_partial_sets" if set_yielded else "comc_errors")
+                                log.warning("Set '%s' (%s) INCOMPLETO: %s", ts.name, kind,
+                                            scraper.incomplete)
                         except ComcBlockedError:
                             if set_yielded:
                                 consecutive_blocked = 0
@@ -772,6 +819,8 @@ class Scanner:
                                 if consecutive_blocked >= 3:
                                     log.error("Cloudflare blocked %d sets in a row; aborting.",
                                               consecutive_blocked)
+                                    self.stats.bump("comc_aborted")
+                                    self.aborted = True  # exit ≠ 0: sets restantes não varridos
                                     return best
                     if set_yielded:
                         consecutive_blocked = 0
