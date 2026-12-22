@@ -432,6 +432,22 @@ def test_same_number_with_another_name_is_never_a_sure_match():
     assert d.match_confidence == 0.95
 
 
+@pytest.mark.parametrize("offer,product", [
+    ("Special Illustration Rare - Charizard ex", "Charizard ex - 199/165"),
+    ("Illustration Rare - Bulbasaur", "Bulbasaur - 166/165"),
+    ("Special Illustration Rare - Erikas Invitation", "Erika's Invitation - 203/165")])
+def test_rarity_prefix_and_number_suffix_are_still_the_same_card(offer, product, monkeypatch):
+    # placar 60–79: a faixa em que o rapidfuzz deixa "Prefixo - Carta" × "Carta - 199/165"
+    monkeypatch.setattr(matcher, "fuzzy_ratio", lambda a, b: 65.0)
+    number = product.split(" - ")[1]
+    idx = TcgIndex()
+    idx.add_group(1, "SV: Scarlet & Violet 151", "MEW", [_prod(1, product, number, "Special Illustration Rare")],
+                  [_price(1, "Holofoil", 200.0)])
+    L = _listing(offer, number.split("/")[0], 100.0, "Pokemon Scarlet  Violet - 151 MEW - Base")
+    d = matcher.match(L, idx, Settings(), context_set_key=normalize_set("SV: Scarlet & Violet 151"))
+    assert d.match_confidence == 0.95
+
+
 def test_non_holo_offer_is_not_priced_as_holo():
     idx = TcgIndex()
     idx.add_group(1, "Test Set", "TS", [_prod(1, "Machamp", "8", "Holo Rare"), _prod(2, "Gengar", "9", "Holo Rare")],
@@ -457,7 +473,7 @@ def _path_scan(tmp_path, monkeypatch, pages, set_name="Platinum", paths=("errado
     ts = TcgSet(group_id=1, name=set_name, abbreviation="", year=2009, era="middle")
 
     def targets(self, era):
-        self._paths[1] = list(paths)
+        self._paths[(1, paths[0])] = list(paths)
         return [(ts, "2009", paths[0])]
     monkeypatch.setattr(pl, "ComcScraper", F)
     monkeypatch.setattr(pl.Scanner, "_targets", targets)
@@ -501,6 +517,8 @@ def test_card_of_another_set_in_a_good_page_is_skipped(tmp_path, monkeypatch):
     ("SM Base Set", "Pokemon Sun  Moon - Base - Base - Reverse Foil", True),
     ("XY Base Set", "Pokemon XY - Base - German", True),
     ("Base Set", "Pokemon Base Set - Base - Shadowless", True),
+    ("XY Base Set", "Pokemon XY - Base - Cosmos Holo", True),
+    ("SV: Scarlet & Violet 151", "Pokemon Scarlet  Violet - 151 MEW - Base", True),
     ("SV: Scarlet & Violet 151", "Pokemon Scarlet  Violet - 151 sv2a - Base - Japanese", True),
     ("HeartGold SoulSilver", "Pokemon - HeartGold  SoulSilver - Base - Reverse Foil", True),
     ("HeartGold SoulSilver", "Pokemon HeartGold  SoulSilver - Unleashed - Base", False),
@@ -530,3 +548,46 @@ def test_validate_slugs_confirms_the_alternative_path(tmp_path, monkeypatch):
 def test_plausibility_ignores_lots():
     sales = [{"title": "Charizard Base Set 4/102", "price": 100.0}, {"title": "Lot of 3 Charizard cards", "price": 900.0}]
     assert [s["price"] for s in pc.ungraded_sales(sales)] == [100.0]
+
+
+# --- 12. segunda revisão: idioma e etiqueta das vendas; 151 inglês ---------------------------
+
+def test_foreign_and_pristine_sales_stay_out_of_the_reference():
+    def sale(title, price):
+        return {"title": title, "price": price}
+    sales = [sale("Charizard ex 199 151 CGC 10 Gem Mint", 30.0), sale("Charizard ex 199 JP CGC 10", 9.0),
+             sale("Charizard ex 199 JPN CGC 10", 9.0), sale("Charizard ex 199 Japan CGC 10", 9.0),
+             sale("Pristine CGC 10 Charizard ex 199", 120.0), sale("Charizard ex 199 CGC 10 Pristine", 121.0),
+             sale("Charizard ex 199 CGC 10 PT", 110.0)]
+    assert [s["price"] for s in pc.comparable_sales(sales, "CGC", 10.0, "GEM")] == [30.0]
+    assert [s["price"] for s in pc.comparable_sales(sales, "CGC", 10.0, "PRISTINE")] == [120.0, 121.0]
+
+
+def test_real_151_page_reference_has_no_japanese_sale():
+    page = (FIX / "pc_product_charizard_ex_151.html").read_text(encoding="utf-8")
+    comps = pc.comparable_sales(pc.parse_sales(page), "CGC", 9.0)
+    assert comps and not [s for s in comps if " JP " in f" {s['title']} "]
+
+
+@pytest.mark.parametrize("langs,expected", [
+    ({"en"}, ["Pokemon_Scarlet__Violet_-_151_MEW_-_Base"]),
+    ({"ja"}, ["2023_Pokemon_Scarlet__Violet_-_151_sv2a"]),
+    ({"en", "ja"}, ["Pokemon_Scarlet__Violet_-_151_MEW_-_Base", "2023_Pokemon_Scarlet__Violet_-_151_sv2a"])])
+def test_151_opens_the_edition_of_the_selected_language(tmp_path, monkeypatch, langs, expected):
+    """O caminho do 151 era o da edição japonesa: em inglês o set dava sempre 0 ofertas."""
+    name = "SV: Scarlet & Violet 151"
+    sc = pl.Scanner(_settings(tmp_path, set_allowlist=(name,), languages=frozenset(langs)))
+    monkeypatch.setattr(type(sc.client), "groups", lambda self, force=False: [
+        {"groupId": 1, "name": name, "publishedOn": "2023-09-22"}])
+    assert [t[2] for t in sc._targets("all")] == expected
+
+
+def test_set_with_only_foreign_cards_is_reported(tmp_path, monkeypatch):
+    page = [_listing("Holo - Dialga", "5", 60.0, "Pokemon - Platinum - Base - Japanese", item_id="1")]
+    sc, best, _ = _path_scan(tmp_path, monkeypatch, {"2009/certo": page}, paths=("certo",))
+    assert sc.stats["sets_other_language_only"] == 1 and not best.qualifying()
+
+
+def test_dutch_card_is_not_english():
+    from comc_scanner.languages import detect_language
+    assert detect_language("Pokemon Base Set - Base - Dutch") == "nl"

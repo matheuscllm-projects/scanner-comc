@@ -232,7 +232,8 @@ Configuração por env (`.env.example` lista tudo): `MIN_DISCOUNT_PERCENT`,
   próprio set (`page1_own_share` no catálogo). Todo scan repete essa conferência
   (`Scanner._own_pages`): caminho reprovado → `alt_slugs` → set contado como não varrido.
   `provisional: true` = caminho provável, ainda não aberto ao vivo (hoje Platinum,
-  HeartGold SoulSilver e Silver Tempest; rodar `validate-slugs` confirma e limpa a marca).
+  HeartGold SoulSilver, Silver Tempest e 151; rodar `validate-slugs` confirma e limpa a
+  marca). `asian_slug` = endereço da edição japonesa/coreana, aberto só com `--languages ja|ko`.
 - **Lista de Pokémon fora do código** (`iconic_pokemon.csv`); nada hardcoded.
 - **Referência de slab = PriceCharting por nota**; TCGplayer não precifica slab.
 - **Sinalização, nunca troca de preço (2026-09-06):** (a) **plausibilidade raw NM** —
@@ -250,7 +251,7 @@ Configuração por env (`.env.example` lista tudo): `MIN_DISCOUNT_PERCENT`,
 ## Testes
 
 ```bash
-python -m pytest tests/    # 435 testes — offline, sem rede, sem browser
+python -m pytest tests/    # 447 testes — offline, sem rede, sem browser
 ```
 
 `tests/fixtures/` traz páginas REAIS: vitrine ungraded (2026-06-08), duas vitrines

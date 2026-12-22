@@ -18,6 +18,12 @@
 - **Número com versão** ("#111.1" vira "/1111/" no endereço): a carta não era identificada.
   Versão especial ("Pokemon League", "#49.2") → `versão-especial(…)`, MATCH_REVIEW.
 - **Mesmo número, outro nome** (Leafeon × Flareon) saía com confiança 0.95 → agora MATCH_REVIEW.
+- **151 nunca era varrido em inglês**: o caminho do catálogo (`sv2a`) é a edição japonesa.
+  Trocado pelo da edição inglesa (`provisional`); o japonês só abre com `--languages ja|ko`.
+  Set em que nenhuma carta está no idioma pedido agora aparece no funil.
+- **Vendas japonesas na referência inglesa**: títulos com "JP", "JPN", "Japan", "KR"… passavam
+  pelo filtro de idioma. "Pristine CGC 10" entrava na cesta do CGC 10 Gem Mint.
+- Carta em holandês, russo ou polonês não é mais tratada como inglesa.
 - "Non-Holo" era lido como holo. A plausibilidade raw passou a ignorar lotes.
 - **Mesmo número, variante diferente** ("Eevee" × "Eevee (Master Ball Pattern)"): empate de
   nome pegava a primeira da lista. Indecidível → referência mais barata + MATCH_REVIEW.

@@ -128,6 +128,7 @@ FUNNEL_LABELS = [
     ("listing_errors", "Listagens com erro interno (puladas)"),
     ("reference_errors", "FONTE DE PREÇO (TCGplayer/tcgcsv) FORA DO AR — grupo não varrido"),
     ("sets_wrong_path", "Sets NÃO varridos: caminho do catálogo aponta para outro set"),
+    ("sets_other_language_only", "Sets em que NENHUMA carta estava no idioma pedido (conferir o caminho)"),
     ("sets_empty", "Sets com a vitrine VAZIA na COMC (conferir o caminho do catálogo)"),
     ("sets_without_reference", "Sets SEM nenhuma fonte de preço (cartas não avaliadas)"),
     ("comc_errors", "Sets/passadas que a COMC bloqueou ou não carregou"),

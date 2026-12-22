@@ -127,7 +127,7 @@ class Scanner:
         self._pc_errors = 0      # falhas SEGUIDAS do PriceCharting
         self._pc_down = False    # ≥PC_MAX_CONSECUTIVE_ERRORS → slabs suspensos no run
         self.aborted = False     # run interrompido (browser fechado / COMC inacessível)
-        self._paths: dict[int, list[str]] = {}  # group_id → caminhos COMC a tentar, em ordem
+        self._paths: dict[tuple[int, str], list[str]] = {}  # (group_id, caminho) → a tentar, em ordem
         self._catalog_index: TcgIndex | None = None  # só NOMES de todos os sets do catálogo
         self._pc_link_errors = 0  # falhas SEGUIDAS do link [referência] (cosmético)
         self._pc_link_down = False  # ≥PC_LINK_MAX_ERRORS → só o link é suspenso
@@ -275,10 +275,11 @@ class Scanner:
             hits = sum(1 for L in listings if key <= cls._hint_tokens(L.set_hint))
         return hits / len(listings)
 
-    # Palavras que só dizem tiragem/idioma: "Sun Moon - Base - Reverse Foil" segue sendo SM Base.
+    # Palavras que só dizem tiragem/acabamento/idioma: "Sun Moon - Base - Reverse Foil" segue sendo SM Base.
     _HINT_NOISE = re.compile(
         r"\b(?:reverse|foil|holo(?:foil)?|mirror|1st|edition|shadowless|unlimited|german|french"
-        r"|spanish|italian|portuguese|japanese|korean|chinese|thai|indonesian)\b", re.I)
+        r"|spanish|italian|portuguese|japanese|korean|chinese|thai|indonesian|dutch|russian"
+        r"|polish|non|cosmos|staff|pre[\s-]?release|stamped|jumbo)\b", re.I)
 
     @staticmethod
     def _index_of_names(names) -> TcgIndex:
@@ -309,7 +310,7 @@ class Scanner:
         seriam comparadas com os preços deste. Aqui o caminho reprovado é trocado pelo
         alternativo do catálogo (`alt_slugs`); sem nenhum bom, o set sai contado como não
         varrido. O caminho que serviu na 1ª passada é o único usado na seguinte."""
-        paths = self._paths.setdefault(ts.group_id, [slug])
+        paths = self._paths.setdefault((ts.group_id, slug), [slug])
         rejected = False
         for path in list(paths):
             pages = scraper.iter_listings(
@@ -328,7 +329,7 @@ class Scanner:
                           "próprio set).", ts.name, path, share * 100)
                 paths.remove(path)
                 continue
-            self._paths[ts.group_id] = [path]
+            self._paths[(ts.group_id, slug)] = [path]
             yield first
             yield from pages
             return
@@ -780,8 +781,14 @@ class Scanner:
                           tcg_name, misdirected[tcg_name])
                 self.stats.bump("sets_wrong_path")
                 continue
-            targets.append((ts, str(info.get("year", "")), info["slug"]))
-            self._paths[ts.group_id] = [info["slug"], *info.get("alt_slugs", [])]
+            # O 151 japonês/coreano mora em outro endereço da COMC (`asian_slug`): só entra
+            # quando um desses idiomas é pedido; o caminho normal é o da edição inglesa.
+            asian = info.get("asian_slug")
+            if not asian or self.settings.languages - {"ja", "ko"}:
+                targets.append((ts, str(info.get("year", "")), info["slug"]))
+                self._paths[(ts.group_id, info["slug"])] = [info["slug"], *info.get("alt_slugs", [])]
+            if asian and self.settings.languages & {"ja", "ko"}:
+                targets.append((ts, "", asian))
         selected = {t[0].group_id for t in targets}
         missing = [ts.name for ts in all_sets if ts.group_id not in selected]
         # Nome pedido que a fonte de preços não conhece (typo/renomeado): não some calado.
@@ -834,7 +841,7 @@ class Scanner:
             with ComcScraper(s) as scraper:
                 for ts, year, slug in targets:
                     ctx = normalize_set(ts.name)
-                    set_yielded = False
+                    set_yielded, set_selected = False, 0
                     failures = self.stats["comc_errors"] + self.stats["sets_wrong_path"]
                     for kind, graded in passes:
                         english_seen = 0  # nome legado: listagens nos idiomas selecionados
@@ -851,6 +858,7 @@ class Scanner:
                                         continue
                                     if self._variant_ok(L):
                                         english_seen += 1
+                                        set_selected += 1
                                     try:
                                         deal = self.process_listing(L, index, ctx, kind, era=ts.era)
                                     except Exception:  # noqa: BLE001 — 1 listagem não derruba o run
@@ -899,6 +907,12 @@ class Scanner:
                                     return best
                     if set_yielded:
                         consecutive_blocked = 0
+                        if not set_selected:
+                            # Vitrine cheia, nenhuma carta no idioma pedido: quase sempre é o
+                            # caminho da edição de OUTRO idioma (caso real: 151 = sv2a japonês).
+                            self.stats.bump("sets_other_language_only")
+                            log.warning("Set '%s': só cartas em idioma não selecionado — conferir o "
+                                        "caminho '%s'.", ts.name, slug)
                     elif failures == self.stats["comc_errors"] + self.stats["sets_wrong_path"]:
                         self.stats.bump("sets_empty")
                         log.warning("Set '%s': nenhuma carta na vitrine — conferir o caminho '%s'.",

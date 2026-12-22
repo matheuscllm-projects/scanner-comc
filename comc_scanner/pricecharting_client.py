@@ -355,7 +355,8 @@ def variant_tokens(text: str) -> frozenset[str]:
 
 
 _LANG_NOISE = re.compile(
-    r"\b(japanese|korean|chinese|german|french|italian|spanish|portuguese|thai|indonesian)\b",
+    r"\b(japanese|japan|jpn?|jap|korean|korea|kor|kr|chinese|china|chn|cn|german|french|italian"
+    r"|spanish|portuguese|thai|indonesian|dutch|russian|polish)\b",
     re.I,
 )
 # Venda que NÃO é uma carta única (lote, bundle, playset, booster/pack, selado,
@@ -380,7 +381,10 @@ _ANY_GRADE_RE = re.compile(
     r"\b(PSA|BGS|BECKETT|CGC|SGC|TAG|ACE|MNT|GMA|HGA|AGS|KSA|RCG|CSG)"
     r"\s*-?\s*(10|[1-9](?:\.5)?)(?![\d.])", re.I)
 _GRADER_CANON = {"BECKETT": "BGS"}
-_CGC_PRISTINE_RE = re.compile(r"\bCGC\s*-?\s*10\s*(?:Pristine)\b", re.I)
+_CGC_PRISTINE_RE = re.compile(r"\bCGC\s*-?\s*10\s*Pristine\b|\bPristine\s+CGC\s*-?\s*10\b", re.I)
+# "CGC 10 PT" (visto na página real do Charizard ex 151): Pristine ou Portuguese? Não dá
+# para dizer, então não entra na cesta Pristine nem na Gem Mint.
+_CGC_10_PT_RE = re.compile(r"\bCGC\s*-?\s*10\s*PT\b", re.I)
 
 
 # Etiqueta preta da BGS num TÍTULO de venda: só "Black Label" ou "black" colado em
@@ -443,6 +447,8 @@ def comparable_sales(sales: list[dict], grader: str, value: float, qualifier: st
         if grader == "CGC" and value == 10.0:
             pristine = _CGC_PRISTINE_RE.search(t) is not None
             if qualifier == "PRISTINE" and not pristine:
+                continue
+            if _CGC_10_PT_RE.search(t):
                 continue
             if qualifier == "GEM" and pristine:
                 continue

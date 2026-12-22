@@ -18,7 +18,7 @@ from .models import ComcListing, Deal, TcgCard, TcgPrice
 from .normalize import (
     fuzzy_ratio, is_non_holo, normalize_name, parse_number, parse_set_total, subtype_hint,
 )
-from .pricecharting_client import variant_tokens
+from .pricecharting_client import clean_card_name, variant_tokens
 from .tcg_index import TcgIndex
 
 # Variantes que a referência do TCGplayer só cobre quando o PRODUTO as nomeia. "promo" e
@@ -33,10 +33,14 @@ _GENERIC_QUALIFIERS = frozenset({"pattern", "mirror", "foil", "holo", "reverse"}
 _NAME_SURE = 80.0  # abaixo disto (e sem um nome contido no outro) é provável outra carta
 
 
-def _same_name(a: str, b: str, score: float) -> bool:
+def _same_name(listing_name: str, product_name: str, score: float) -> bool:
     """Nomes seguramente da mesma carta: parecidos (≥80) ou um contido no outro
-    ("Special Art Rare - Zapdos ex" ⊃ "Zapdos ex"). "Leafeon" × "Flareon" dá 71."""
-    ta, tb = set(a.split()), set(b.split())
+    ("Special Art Rare - Zapdos ex" ⊃ "Zapdos ex"). "Leafeon" × "Flareon" dá 71.
+    O nome do TCGplayer perde antes o número ("Zapdos ex - 202/165") e o apóstrofo, que
+    a COMC omite ("Erikas Invitation")."""
+    def words(name: str) -> set[str]:
+        return set(normalize_name(re.sub(r"['’]", "", name)).split())
+    ta, tb = words(listing_name), words(clean_card_name(product_name))
     return score >= _NAME_SURE or bool(ta and tb and (ta <= tb or tb <= ta))
 
 
@@ -212,9 +216,9 @@ def match(
                      if _set_total_ok(listing.number_hint, c.product.number)]
         if exact:
             if len(exact) == 1:
-                product_name = normalize_name(exact[0].product.name)
-                score = fuzzy_ratio(norm_name, product_name)
-                if not norm_name or _same_name(norm_name, product_name, score):
+                product_name = exact[0].product.name
+                score = fuzzy_ratio(norm_name, normalize_name(product_name))
+                if not norm_name or _same_name(listing.raw_name, product_name, score):
                     return _build_deal(listing, exact[0], index, settings, 0.95, "set+number exact")
                 if score >= _NAME_FLOOR:  # mesmo número, nome só parecido → MATCH_REVIEW
                     return _build_deal(listing, exact[0], index, settings, 0.85,
@@ -223,7 +227,7 @@ def match(
                 card, score, ambiguous = _pick_variant(exact, listing, norm_name, index)
                 if score >= _NAME_FLOOR:
                     ambiguous = ambiguous or not _same_name(
-                        norm_name, normalize_name(card.product.name), score)
+                        listing.raw_name, card.product.name, score)
                     return _build_deal(
                         listing, card, index, settings, 0.85 if ambiguous else 0.90,
                         f"set+number, {'variante AMBÍGUA' if ambiguous else 'disambiguated by name'} "
