@@ -106,11 +106,15 @@
     "validated": true
   },
   "SV: Scarlet & Violet 151": {
-    "year": "",
-    "slug": "2023_Pokemon_Scarlet__Violet_-_151_sv2a",
-    "comc_count": 650,
-    "validated": true,
-    "note": "Modern format: single path segment (year embedded). 650 ungraded, all NM."
+    "year": "2023",
+    "slug": "Pokemon_Scarlet__Violet_-_151_MEW_-_Base",
+    "alt_slugs": [
+      "Pokemon_Scarlet__Violet_-_151_(MEWEN)_-_Base"
+    ],
+    "asian_slug": "2023_Pokemon_Scarlet__Violet_-_151_sv2a",
+    "validated": false,
+    "provisional": true,
+    "note": "edição inglesa: endereço de anúncios reais da COMC visto em busca na web em 2026-12-22, ainda não aberto ao vivo. O caminho anterior (sv2a, 650 anúncios) é a edição JAPONESA e virou `asian_slug`"
   },
   "SV02: Paldea Evolved": {
     "year": "",
@@ -427,14 +431,13 @@
   },
   "Platinum": {
     "year": "2009",
-    "slug": "Pokemon_Platinum_-_Arceus_-_Base",
-    "comc_count": 100,
-    "validated": true,
-    "note": "validado 2026-09-02 pela página de ano + URLs das listagens (path ASCII exato do set)",
-    "page1_listings": 100,
-    "page1_graded": 100,
-    "page1_own_share": 1.0,
-    "validated_at": "2026-09-02"
+    "slug": "Pokemon_-_Platinum_-_Base",
+    "alt_slugs": [
+      "Pokemon_Platinum_-_Base"
+    ],
+    "validated": false,
+    "provisional": true,
+    "note": "provável: endereço visto em busca na web em 2026-12-22, ainda não aberto ao vivo; o anterior apontava para Arceus. A guarda da página 1 confere a cada scan e `validate-slugs` confirma"
   },
   "Rising Rivals": {
     "year": "2009",
@@ -471,14 +474,13 @@
   },
   "HeartGold SoulSilver": {
     "year": "2010",
-    "slug": "Pokemon_HeartGold__SoulSilver_-_Unleashed_-_Base",
-    "comc_count": 100,
-    "validated": true,
-    "note": "validado 2026-09-02 pela página de ano + URLs das listagens (path ASCII exato do set)",
-    "page1_listings": 100,
-    "page1_graded": 100,
-    "page1_own_share": 1.0,
-    "validated_at": "2026-09-02"
+    "slug": "Pokemon_-_HeartGold__SoulSilver_-_Base",
+    "alt_slugs": [
+      "Pokemon_HeartGold__SoulSilver_-_Base"
+    ],
+    "validated": false,
+    "provisional": true,
+    "note": "provável: endereço visto em busca na web em 2026-12-22, ainda não aberto ao vivo; o anterior apontava para Unleashed. A guarda da página 1 confere a cada scan e `validate-slugs` confirma"
   },
   "Unleashed": {
     "year": "2010",
@@ -1043,14 +1045,10 @@
   },
   "SWSH12: Silver Tempest": {
     "year": "2022",
-    "slug": "Pokemon_Sword__Shield_-_Silver_Tempest_-_Trainer_Gallery_-_Base",
-    "comc_count": 34,
-    "validated": true,
-    "note": "validado 2026-09-02 pela página de ano + URLs das listagens (path ASCII exato do set)",
-    "page1_listings": 34,
-    "page1_graded": 34,
-    "page1_own_share": 1.0,
-    "validated_at": "2026-09-02"
+    "slug": "Pokemon_Sword__Shield_-_Silver_Tempest_-_Base",
+    "validated": false,
+    "provisional": true,
+    "note": "provável: endereço visto em busca na web em 2026-12-22, ainda não aberto ao vivo; o anterior apontava para Silver Tempest Trainer Gallery. A guarda da página 1 confere a cada scan e `validate-slugs` confirma"
   },
   "SWSH: Crown Zenith": {
     "year": "2023",

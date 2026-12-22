@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.5.2 — 2026-12-22 — revisão: set errado, variante errada e falhas silenciosas
+
+**Preço errado (falso positivo / carta perdida):**
+- **Set irmão**: "Pokemon Base Set 2 - Base" era lido como *Base Set* (mesmo nº 4 = Charizard
+  do set mais caro); Rising Rivals, Supreme Victors e Arceus viravam *Platinum*; Unleashed,
+  Undaunted, Triumphant e Call of Legends viravam *HeartGold SoulSilver*; subsets (Trainer
+  Gallery, Shiny Vault, Radiant/Classic Collection, Galarian Gallery) viravam o set-pai.
+- **Caminho do catálogo de outro set**: "Platinum" → Arceus, "HeartGold SoulSilver" →
+  Unleashed, "SWSH12: Silver Tempest" → Trainer Gallery. Trocados pelos endereços vistos em
+  busca na web, marcados `provisional` (ainda não abertos ao vivo; `validate-slugs` confirma).
+- **Guarda da página 1**: em todo scan, se menos de 80% da primeira página for do próprio set, o
+  caminho é recusado; tenta o alternativo (`alt_slugs`) ou conta o set como não varrido. Carta
+  de outro set na mesma vitrine é pulada, nunca comparada com o preço deste.
+- **Slabs cortados no meio**: o fim do set era decidido pelo id da CARTA; uma página só com
+  cartas já vistas em outra nota parecia repetida e os slabs mais baratos não eram lidos.
+- **Número com versão** ("#111.1" vira "/1111/" no endereço): a carta não era identificada.
+  Versão especial ("Pokemon League", "#49.2") → `versão-especial(…)`, MATCH_REVIEW.
+- **Mesmo número, outro nome** (Leafeon × Flareon) saía com confiança 0.95 → agora MATCH_REVIEW.
+- **151 nunca era varrido em inglês**: o caminho do catálogo (`sv2a`) é a edição japonesa.
+  Trocado pelo da edição inglesa (`provisional`); o japonês só abre com `--languages ja|ko`.
+  Set em que nenhuma carta está no idioma pedido agora aparece no funil.
+- **Vendas japonesas na referência inglesa**: títulos com "JP", "JPN", "Japan", "KR"… passavam
+  pelo filtro de idioma. "Pristine CGC 10" entrava na cesta do CGC 10 Gem Mint.
+- Carta em holandês, russo ou polonês não é mais tratada como inglesa.
+- "Non-Holo" era lido como holo. A plausibilidade raw passou a ignorar lotes.
+- **Mesmo número, variante diferente** ("Eevee" × "Eevee (Master Ball Pattern)"): empate de
+  nome pegava a primeira da lista. Indecidível → referência mais barata + MATCH_REVIEW.
+- `impressão≠ref(…)`: oferta e referência raw de impressões diferentes (1st edition, reverse,
+  shadowless, cosmos, staff, jumbo…) → MATCH_REVIEW em vez de OK.
+- **Slab/LP reverse, 1st e shadowless**: vendas lidas na página PRÓPRIA da variante no
+  PriceCharting (Charmander 9 reverse PSA 10: 1 venda → 21 vendas).
+- Slab de carta sem preço solto no TCGplayer deixou de ser descartado.
+
+**Falha que parecia sucesso:** desafio do Cloudflare não resolvido contava como "set sem
+cartas"; página que não carrega ganha 1 nova tentativa e depois conta como set incompleto; 3
+sets bloqueados seguidos saem com código 2; fonte de preço fora do ar grava `_latest` vazio
+(antes o resultado do run anterior ficava no lugar); sets sem fonte de preço, nomes de set
+desconhecidos, set com vitrine vazia e run parado no meio aparecem no funil/cobertura.
+
+**Entrega:** colunas `Desconto%` → `Margem venda %` e `ROI bruto%` → `ROI aquisição %` (só o
+nome; conta, corte e chaves do JSON iguais).
+
 ## 0.5.1 — 2026-12-01 — backport do resolvedor do PriceCharting (8 correções do scanner eBay)
 
 O `pc_sales.py` do scanner eBay é um port deste módulo (feito no commit `dd952ba`).

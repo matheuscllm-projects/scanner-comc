@@ -68,7 +68,7 @@ def _table_lines(md: str) -> list[str]:
     tabela de contagens do modo diagnóstico (4 colunas)."""
     return [ln for ln in md.splitlines()
             if ln.startswith("|") and ln.count("|") == 18
-            and "---" not in ln and "Desconto%" not in ln]
+            and "---" not in ln and "Margem venda %" not in ln]
 
 
 def _section(md: str, title: str) -> str:
@@ -117,8 +117,8 @@ def test_footer_explains_status_notes_metrics_and_ranking():
                    "`coluna÷vendas`", "`baixa-liquidez(365d)`", "≥3 vendas só em 365 dias",
                    "PC vendas <nota|LP> (n=…, mês..mês)",
                    "mediana de ≥3 vendas concluídas da mesma carta, variante, certificadora e nota",
-                   "Desconto% = (ref − COMC)/ref", "Spread$ = ref − COMC (bruto, sem taxas)",
-                   "ROI bruto% = spread/COMC",
+                   "Margem venda % = (ref − COMC)/ref", "Spread$ = ref − COMC (bruto, sem taxas)",
+                   "ROI aquisição % = spread/COMC",
                    "Ranking: ROI bruto → desconto % → spread US$ → popularidade",
                    "não é recomendação de compra"):
         assert needle in footer, needle

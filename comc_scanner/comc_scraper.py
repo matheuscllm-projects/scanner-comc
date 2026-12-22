@@ -226,6 +226,11 @@ _TITLE_RE = re.compile(r'<h3\s+class="title"\s*>.*?<a[^>]*>(.*?)</a>', re.DOTALL
 _TITLE_GRADE_RE = re.compile(r"\[([^\]]+)\]\s*$")
 _QTY_RE = re.compile(r'<div\s+class="qty"\s*>\s*(\d+)\s+from', re.IGNORECASE)
 _LISTPRICE_RE = re.compile(r'class="listprice', re.IGNORECASE)
+# "#111.1" / "#049.2" no fim da descrição: quando o mesmo número tem mais de uma versão
+# (carimbo de liga, bochecha amarela…), a COMC numera ".1", ".2"… e o caminho da URL
+# PERDE o ponto ("/1111/", "/0492/"). Lido ao pé da letra, vira outra carta.
+_VARIATION_NUM_RE = re.compile(r"#\s*([A-Za-z]*\d+[A-Za-z]?)\.([1-9])\s*$")
+_NAME_QUALIFIER_RE = re.compile(r"\(([^)]+)\)")
 
 
 def _clean(text: str) -> str:
@@ -237,6 +242,21 @@ def _clean(text: str) -> str:
 def _deslug(segment: str) -> str:
     """A COMC URL path segment -> human text ('Gary_Oak' / 'Farfetch%27d' -> 'Farfetch'd')."""
     return _html.unescape(urllib.parse.unquote(segment or "")).replace("_", " ").strip()
+
+
+def _apply_variation(listing: ComcListing) -> None:
+    """Desfaz o número colado ("1111" com descrição "#111.1" → "111") e guarda em
+    ``variation`` o que distingue esta versão: o texto entre parênteses do nome
+    ("Pokemon League") ou, sem ele, o próprio "#49.2" (a ".1" sem texto é a comum)."""
+    m = _VARIATION_NUM_RE.search(listing.description)
+    glued = m is not None and (listing.number_hint or "").lower() == (m.group(1) + m.group(2)).lower()
+    if glued:
+        listing.number_hint = m.group(1)
+    quals = _NAME_QUALIFIER_RE.findall(listing.raw_name)
+    if quals:
+        listing.variation = " ".join(quals)
+    elif glued and m.group(2) != "1":
+        listing.variation = f"#{m.group(1)}.{m.group(2)}"
 
 
 def _parse_dom(html: str) -> list[ComcListing]:
@@ -289,6 +309,7 @@ def _parse_dom(html: str) -> list[ComcListing]:
         desc = _DESC_RE.search(block)
         if desc:  # carries set + printing/edition signal (1st Ed / Unlimited / Holo)
             listing.description = _clean(desc.group(1))
+        _apply_variation(listing)
         out.append(listing)
     return out
 
@@ -349,6 +370,7 @@ class ComcScraper:
         self._pw = None
         self._browser = None
         self._context = None
+        self.incomplete: str | None = None  # motivo de o último iter_listings parar antes do fim
         self._state_path = CACHE_DIR / "browser_state.json"
 
     def __enter__(self) -> "ComcScraper":
@@ -513,6 +535,8 @@ class ComcScraper:
         """
         n = 0
         page_no = start_page
+        retried = False
+        self.incomplete = None
         seen_ids: set[str] = set()
         while True:
             if max_pages and n >= max_pages:
@@ -523,13 +547,19 @@ class ComcScraper:
                 log.error("COMC %s: %d páginas sem fim — teto duro atingido; set abortado "
                           "(slug provavelmente resolve para uma categoria maior).",
                           era_path or search_term, n)
+                self.incomplete = f"teto de {n} páginas"
                 break
             url = build_browse_url(
                 self.settings, search_term=search_term, era_path=era_path, page=page_no,
                 graded=graded,
             )
             try:
-                listings = parse_page(self._fetch_html(url))
+                html = self._fetch_html(url)
+                listings = parse_page(html)
+                if not listings and "searchResultsStats" not in html and "cardexplorer" not in html:
+                    # Desafio do Cloudflare não resolvido (ou erro): a vitrine vazia de
+                    # verdade traz `searchResultsStats`. Isto NÃO é "set sem cartas".
+                    raise ComcBlockedError(f"página {page_no} sem vitrine da COMC: {url}")
             except ComcBlockedError:
                 # Distinct from a genuine empty page: let the caller count consecutive
                 # blocks and trip a circuit breaker (avoids burning credits on a hard block).
@@ -540,14 +570,24 @@ class ComcScraper:
                     # vai carregar — abortar o run com erro, em vez de "varrer" os sets
                     # restantes com 0 listagens (diagnóstico 2026-09-02, grupo 5).
                     raise ComcAccessError(f"browser/contexto fechado: {exc}") from exc
+                if not retried:  # queda passageira de rede: 1 nova tentativa por set/passada
+                    retried = True
+                    log.warning("COMC page %s failed (%s); tentando de novo.", page_no, exc)
+                    time.sleep(1.0)
+                    continue
                 log.warning("COMC page %s failed (%s); stopping this set.", page_no, exc)
+                self.incomplete = str(exc)
                 break
             if not listings:
                 break
             # Página repetida (a COMC devolve a última página para p > fim, ou o mesmo
             # conteúdo em loop): nenhum item novo → fim real do set. Caso real 2026-09-02:
             # Neo Revelation paginou 55k listagens (set de 88) até ser morto.
-            ids = {L.item_id or L.url for L in listings}
+            # A identidade é a URL (carta + certificadora + nota/condição), nunca só o
+            # `item_id`: esse id é da CARTA, e a mesma carta aparece em várias notas. Numa
+            # vitrine de slabs a página 3 podia trazer só cartas já vistas em OUTRA nota e
+            # o set terminava ali, perdendo os slabs mais baratos (revisão 2026-12-22).
+            ids = {L.url or L.item_id for L in listings}
             if ids and not (ids - seen_ids):
                 log.warning("COMC %s: página %d repete itens já vistos — fim do set.",
                             era_path or search_term, page_no)

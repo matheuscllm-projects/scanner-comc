@@ -76,6 +76,7 @@ class ComcListing:
     image_url: str | None = None
     item_id: str | None = None
     description: str = ""  # full COMC description line (set + printing/edition signal)
+    variation: str = ""    # versão especial da MESMA carta: "Pokemon League", "#49.2" (vazio = comum)
     language: str = ""     # en/ja/ko/zh/...; inferred when absent in source markup
 
 
@@ -110,6 +111,10 @@ class Deal:
     raw_sales_median: float | None = None
     raw_sales_n: int = 0
     raw_sales_label: str = ""
+    # Impressão da oferta ≠ da referência raw usada (1st/reverse/jumbo…) → MATCH_REVIEW.
+    ref_variant_issue: str = ""
+    # Versão especial da oferta que a referência (raw OU slab) não nomeia → MATCH_REVIEW.
+    card_variation: str = ""
     status: str = STATUS_OK       # OK | MATCH_REVIEW (match/preço não confiável o bastante)
     review_reasons: tuple[str, ...] = ()
     # Modo grading (2026-11-16): a conta de graduar esta listagem
@@ -159,6 +164,8 @@ class Deal:
             "raw_sales_median": self.raw_sales_median,
             "raw_sales_n": self.raw_sales_n,
             "raw_sales_label": self.raw_sales_label,
+            "ref_variant_issue": self.ref_variant_issue,
+            "card_variation": self.card_variation,
             "era": self.era,
             "confidence": round(self.match_confidence, 2),
             "match_reason": self.match_reason,

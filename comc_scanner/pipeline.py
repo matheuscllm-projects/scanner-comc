@@ -20,13 +20,16 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+import re
 import signal
 import time
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
-from .comc_scraper import ComcAccessError, ComcBlockedError, ComcScraper
+from .comc_scraper import ComcAccessError, ComcBlockedError, ComcScraper, _deslug
 from .config import Settings
+from .groups import is_scannable
 from .grading import Grade
 from .grading_mode import build_case, classify_grading_row, effective_cost, plan_for
 from .iconic import match_iconic
@@ -40,7 +43,7 @@ from .pricecharting_client import (PcError, graded_reference, grading_snapshot, 
                                    variant_tokens)
 from .ranking import sort_key
 from .reporter import Reporter, classify_row
-from .segments import TcgSet, select_sets
+from .segments import TcgSet, select_sets, to_sets
 from .tcg_index import TcgIndex
 from .tcgcsv_client import TcgCsvClient
 from .tcgdex_client import TcgdexClient
@@ -124,6 +127,8 @@ class Scanner:
         self._pc_errors = 0      # falhas SEGUIDAS do PriceCharting
         self._pc_down = False    # ≥PC_MAX_CONSECUTIVE_ERRORS → slabs suspensos no run
         self.aborted = False     # run interrompido (browser fechado / COMC inacessível)
+        self._paths: dict[tuple[int, str], list[str]] = {}  # (group_id, caminho) → a tentar, em ordem
+        self._catalog_index: TcgIndex | None = None  # só NOMES de todos os sets do catálogo
         self._pc_link_errors = 0  # falhas SEGUIDAS do link [referência] (cosmético)
         self._pc_link_down = False  # ≥PC_LINK_MAX_ERRORS → só o link é suspenso
         try:
@@ -143,6 +148,7 @@ class Scanner:
                 continue
             products, prices = self._fetch_set_data(ts)
             if not products:
+                self.stats.bump("sets_without_reference")
                 continue  # no source could price this set; skip (already logged)
             index.add_group(ts.group_id, ts.name, ts.abbreviation, products, prices)
 
@@ -269,6 +275,67 @@ class Scanner:
             hits = sum(1 for L in listings if key <= cls._hint_tokens(L.set_hint))
         return hits / len(listings)
 
+    # Palavras que só dizem tiragem/acabamento/idioma: "Sun Moon - Base - Reverse Foil" segue sendo SM Base.
+    _HINT_NOISE = re.compile(
+        r"\b(?:reverse|foil|holo(?:foil)?|mirror|1st|edition|shadowless|unlimited|german|french"
+        r"|spanish|italian|portuguese|japanese|korean|chinese|thai|indonesian|dutch|russian"
+        r"|polish|non|cosmos|staff|pre[\s-]?release|stamped|jumbo)\b", re.I)
+
+    @staticmethod
+    def _index_of_names(names) -> TcgIndex:
+        idx = TcgIndex()
+        for i, name in enumerate(names):
+            idx.add_group(i, name, "", [], [])
+        return idx
+
+    def _belongs(self, set_name: str, set_hint: str | None) -> bool:
+        """A listagem é do próprio set? Compara o nome da COMC com TODOS os sets do
+        catálogo: "Pokemon Platinum - Arceus - Base" é Arceus, não Platinum (só procurar
+        "platinum" no texto não bastava). Nome que não casa set nenhum → `own_set_share`."""
+        if self._catalog_index is None:
+            self._catalog_index = self._index_of_names(
+                n for n, i in self._load_slug_catalog().items() if isinstance(i, dict) and i.get("slug"))
+        if not set_hint:
+            return True  # vitrine sem nome de set: sem sinal, vale o caminho aberto
+        real = self._catalog_index.resolve_set(set_hint)
+        if real:
+            return real == normalize_set(set_name)
+        clean = SimpleNamespace(set_hint=self._HINT_NOISE.sub(" ", set_hint or ""))
+        return self.own_set_share(set_name, [clean]) == 1.0
+
+    def _own_pages(self, scraper, ts: TcgSet, year: str, slug: str, graded: bool):
+        """Páginas do set, só se a página 1 for mesmo dele (≥`MIN_OWN_SET_SHARE`).
+
+        Caminho errado na COMC não dá erro: abre OUTRO set ou o ano inteiro, e as cartas
+        seriam comparadas com os preços deste. Aqui o caminho reprovado é trocado pelo
+        alternativo do catálogo (`alt_slugs`); sem nenhum bom, o set sai contado como não
+        varrido. O caminho que serviu na 1ª passada é o único usado na seguinte."""
+        paths = self._paths.setdefault((ts.group_id, slug), [slug])
+        rejected = False
+        for path in list(paths):
+            pages = scraper.iter_listings(
+                search_term=None, era_path=f"{year}/{path}" if year else path,
+                max_pages=self.settings.max_pages_per_set, graded=graded)
+            first = next(pages, None)
+            if first is None:
+                if getattr(scraper, "incomplete", None):
+                    return  # a página falhou: não prova que o caminho está errado
+                continue
+            listings = first[1]
+            share = sum(self._belongs(ts.name, L.set_hint) for L in listings) / max(len(listings), 1)
+            if share < self.MIN_OWN_SET_SHARE:
+                rejected = True
+                log.error("Set '%s': o caminho '%s' abre outro conjunto de cartas (só %.0f%% do "
+                          "próprio set).", ts.name, path, share * 100)
+                paths.remove(path)
+                continue
+            self._paths[(ts.group_id, slug)] = [path]
+            yield first
+            yield from pages
+            return
+        if rejected:
+            self.stats.bump("sets_wrong_path")
+
     def validate_slugs(self, revalidate: bool = False,
                        catalog_path: Path | None = None) -> dict[str, int]:
         """Live-validate catalog slugs still `validated: false` (page-1 scrape each).
@@ -282,6 +349,7 @@ class Scanner:
             if not name.startswith("_") and isinstance(info, dict) and info.get("slug")
             and (revalidate or not info.get("validated"))
         ]
+        self._catalog_index = self._index_of_names(n for n, _ in slugs.items() if not n.startswith("_"))
         results: dict[str, int] = {}
         if not pending:
             log.info("Slug catalog: nothing pending validation.")
@@ -292,26 +360,32 @@ class Scanner:
             with ComcScraper(self.settings) as scraper:
                 for name, info in pending:
                     year = str(info.get("year", ""))
-                    era_path = f"{year}/{info['slug']}" if year else info["slug"]
-                    count = 0
-                    page1: list = []
+                    count, share = 0, 0.0
+                    era_path = info["slug"]
                     try:
-                        for _page, listings in scraper.iter_listings(
-                            search_term=None, era_path=era_path, max_pages=1,
-                        ):
-                            count = len(listings)
-                            page1 = list(listings)
-                            break
+                        # O caminho principal e, se ele não servir, os prováveis (`alt_slugs`).
+                        for slug in [info["slug"], *info.get("alt_slugs", [])]:
+                            era_path = f"{year}/{slug}" if year else slug
+                            _page, page1 = next(iter(scraper.iter_listings(
+                                search_term=None, era_path=era_path, max_pages=1)), (1, []))
+                            own = round(sum(self._belongs(name, L.set_hint) for L in page1)
+                                        / max(len(page1), 1), 2)
+                            if own >= share and page1:
+                                count, share = len(page1), own
+                            if page1 and own >= self.MIN_OWN_SET_SHARE:
+                                info["slug"] = slug
+                                break
                     except ComcBlockedError:
                         log.warning("Slug '%s' (%s): Cloudflare block; left unvalidated.",
                                     name, era_path)
                         results[name] = -1
                         continue
                     results[name] = count
-                    share = round(self.own_set_share(name, page1), 2)
                     info["page1_own_share"] = share
                     if count > 0 and share >= self.MIN_OWN_SET_SHARE:
                         info["validated"] = True
+                        info.pop("provisional", None)
+                        info.pop("alt_slugs", None)
                         info["validated_at"] = today
                         info["page1_listings"] = count
                         log.info("Slug '%s' OK: %d listings on page 1 (%.0f%% do próprio set).",
@@ -636,7 +710,8 @@ class Scanner:
             else:
                 try:
                     url = product_page_url(deal.product.name, deal.product.number,
-                                           deal.product.set_name, cache_dir=s.pc_cache_dir)
+                                           deal.product.set_name, cache_dir=s.pc_cache_dir,
+                                           variants=self._listing_variants(listing))
                 except PcError as exc:
                     self._pc_link_errors += 1
                     st.bump("pc_link_error")
@@ -666,6 +741,21 @@ class Scanner:
         return deal
 
     # --- scan ----------------------------------------------------------------
+    @staticmethod
+    def misdirected_slugs(slugs: dict) -> dict[str, str]:
+        """{set do catálogo: set para onde o caminho dele REALMENTE aponta}. Caso real:
+        "Platinum" com o caminho de Arceus — varrer isso compararia as cartas de um set
+        com os preços do outro, e o Platinum de verdade nunca seria lido."""
+        names = [n for n, i in slugs.items()
+                 if is_scannable(i)]
+        idx = Scanner._index_of_names(names)
+        out = {}
+        for name in names:
+            real = idx.resolve_set(_deslug(slugs[name]["slug"]))
+            if real and real != normalize_set(name):
+                out[name] = real
+        return out
+
     def _targets(self, era: str) -> list[tuple[TcgSet, str, str]]:
         slugs = self._load_slug_catalog()
         if not slugs:
@@ -676,17 +766,40 @@ class Scanner:
         by_norm = {normalize_set(ts.name): ts for ts in all_sets}
         amap = self._alias_map(all_sets)
         targets = []
+        misdirected = self.misdirected_slugs(slugs)
         for tcg_name, info in slugs.items():
-            if not isinstance(info, dict) or not info.get("validated") or not info.get("slug"):
+            if not is_scannable(info):
                 continue
             # EXACT name/alias match only (a containment fallback once paired WotC
             # "Base Set" with "SV01: Scarlet & Violet Base Set" — cross-era FP).
             ts = by_norm.get(normalize_set(tcg_name)) or amap.get(normalize_set(tcg_name))
-            if ts is not None:
+            if ts is None:
+                continue
+            if tcg_name in misdirected:
+                log.error("Set '%s' NÃO varrido: o caminho do catálogo aponta para '%s'. Corrija o "
+                          "slug em comc_set_slugs.json e rode validate-slugs.",
+                          tcg_name, misdirected[tcg_name])
+                self.stats.bump("sets_wrong_path")
+                continue
+            # O 151 japonês/coreano mora em outro endereço da COMC (`asian_slug`): só entra
+            # quando um desses idiomas é pedido; o caminho normal é o da edição inglesa.
+            asian = info.get("asian_slug")
+            if not asian or self.settings.languages - {"ja", "ko"}:
                 targets.append((ts, str(info.get("year", "")), info["slug"]))
+                self._paths[(ts.group_id, info["slug"])] = [info["slug"], *info.get("alt_slugs", [])]
+            if asian and self.settings.languages & {"ja", "ko"}:
+                targets.append((ts, "", asian))
         selected = {t[0].group_id for t in targets}
         missing = [ts.name for ts in all_sets if ts.group_id not in selected]
-        self.reporter.coverage[era] = {"selected_sets": [t[0].name for t in targets], "without_validated_path": missing}
+        # Nome pedido que a fonte de preços não conhece (typo/renomeado): não some calado.
+        known = {a for ts in to_sets(groups, self.settings)
+                 for a in set_aliases(ts.name) | {normalize_set(ts.abbreviation)}}
+        missing += [n for n in self.settings.set_allowlist if normalize_set(n) not in known]
+        cov = self.reporter.coverage.setdefault(era, {"selected_sets": [], "without_validated_path": []})
+        # Acumula: em `--group all` vários grupos dividem a mesma era.
+        for key, names in (("selected_sets", [t[0].name for t in targets]),
+                           ("without_validated_path", missing)):
+            cov[key].extend(n for n in names if n not in cov[key])
         if missing:
             log.warning("Cobertura parcial do catálogo: %d sets sem caminho COMC validado.", len(missing))
         return targets
@@ -697,13 +810,20 @@ class Scanner:
         cada run começa do zero e só usa dados do dia."""
         s = self.settings
         best = best or BestDeals(s.top_n)
-        targets = self._targets(era)
+        index = TcgIndex()
+        try:
+            targets = self._targets(era)
+            self._ensure_index([t[0] for t in targets], index)
+        except Exception:
+            # Sem fonte de preço não há scan — mas o `_latest` de um run ANTERIOR não pode
+            # ficar no lugar e ser entregue como resultado de hoje.
+            self.stats.bump("reference_errors")
+            self.reporter.flush(best.qualifying(), label, best.low_conf(), stats=self.stats)
+            raise
         if not targets:
             log.error("Nenhum set validado intersecta a era '%s' / allowlist.", era)
             self.reporter.flush(best.qualifying(), label, best.low_conf(), stats=self.stats)
             return best
-        index = TcgIndex()
-        self._ensure_index([t[0] for t in targets], index)
         gate, thr = s.min_match_confidence, s.min_gross_margin
         if s.grading_mode:
             thr = float("-inf")  # sem crivo de desconto: quem decide é a conta da graduação
@@ -721,19 +841,24 @@ class Scanner:
             with ComcScraper(s) as scraper:
                 for ts, year, slug in targets:
                     ctx = normalize_set(ts.name)
-                    era_path = f"{year}/{slug}" if year else slug
-                    set_yielded = False
+                    set_yielded, set_selected = False, 0
+                    failures = self.stats["comc_errors"] + self.stats["sets_wrong_path"]
                     for kind, graded in passes:
                         english_seen = 0  # nome legado: listagens nos idiomas selecionados
                         try:
-                            for _page, listings in scraper.iter_listings(
-                                search_term=None, era_path=era_path,
-                                max_pages=s.max_pages_per_set, graded=graded,
-                            ):
+                            for _page, listings in self._own_pages(scraper, ts, year, slug, graded):
                                 set_yielded = True
                                 for L in listings:
+                                    if index.resolve_set(L.set_hint, ctx) in (None, ctx) and \
+                                            not self._belongs(ts.name, L.set_hint):
+                                        # Carta de um set que não está carregado neste run: nunca
+                                        # herda o preço deste set só por estar na mesma vitrine.
+                                        self.stats.bump("seen")
+                                        self.stats.bump("skip_other_set")
+                                        continue
                                     if self._variant_ok(L):
                                         english_seen += 1
+                                        set_selected += 1
                                     try:
                                         deal = self.process_listing(L, index, ctx, kind, era=ts.era)
                                     except Exception:  # noqa: BLE001 — 1 listagem não derruba o run
@@ -757,7 +882,12 @@ class Scanner:
                                     break
                                 if self._stop or (deadline and time.monotonic() >= deadline):
                                     log.info("Budget/stop hit at set '%s' (%s).", ts.name, kind)
+                                    self.stats.bump("run_stopped_early")
                                     return best
+                            if getattr(scraper, "incomplete", None):
+                                self.stats.bump("comc_partial_sets" if set_yielded else "comc_errors")
+                                log.warning("Set '%s' (%s) INCOMPLETO: %s", ts.name, kind,
+                                            scraper.incomplete)
                         except ComcBlockedError:
                             if set_yielded:
                                 consecutive_blocked = 0
@@ -772,11 +902,24 @@ class Scanner:
                                 if consecutive_blocked >= 3:
                                     log.error("Cloudflare blocked %d sets in a row; aborting.",
                                               consecutive_blocked)
+                                    self.stats.bump("comc_aborted")
+                                    self.aborted = True  # exit ≠ 0: sets restantes não varridos
                                     return best
                     if set_yielded:
                         consecutive_blocked = 0
+                        if not set_selected:
+                            # Vitrine cheia, nenhuma carta no idioma pedido: quase sempre é o
+                            # caminho da edição de OUTRO idioma (caso real: 151 = sv2a japonês).
+                            self.stats.bump("sets_other_language_only")
+                            log.warning("Set '%s': só cartas em idioma não selecionado — conferir o "
+                                        "caminho '%s'.", ts.name, slug)
+                    elif failures == self.stats["comc_errors"] + self.stats["sets_wrong_path"]:
+                        self.stats.bump("sets_empty")
+                        log.warning("Set '%s': nenhuma carta na vitrine — conferir o caminho '%s'.",
+                                    ts.name, slug)
                     log.info("Scanned set '%s' via slug '%s'.", ts.name, slug)
                     if self._stop:
+                        self.stats.bump("run_stopped_early")
                         break
         except ComcAccessError as exc:
             # Browser fechado / COMC inacessível: o run ABORTA (sets restantes não foram

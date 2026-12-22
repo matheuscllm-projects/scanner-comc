@@ -86,7 +86,7 @@ def _add_scan_args(p: argparse.ArgumentParser) -> None:
     sel.add_argument("--sets", help="allowlist de sets separada por vírgula (nomes/abrevs)")
     p.add_argument("--era", choices=VALID_ERAS, help="era dos sets (default: do env)")
     p.add_argument("--languages", type=_languages,
-                   help="idiomas: en,ja,ko,zh,de,es,fr,it,pt,th,id (CSV; default en)")
+                   help="idiomas: en,ja,ko,zh,de,es,fr,it,pt,th,id,nl,ru,pl (CSV; default en)")
     p.add_argument("--conditions", type=_conditions,
                    help="condições raw desejadas: NM,LP,EX-NM (CSV)")
     p.add_argument("--grades", type=_grades,

@@ -5,10 +5,10 @@ A tabela canônica de entrega (modelo MYP, cross-scanner) tem UMA fonte: as fun�
 entrega) só reparte as linhas em baldes e reusa estas funções — nunca montar
 tabela à mão.
 
-Colunas: # | Desconto% | ROI bruto% | COMC$ | Ref$ | Spread$ | Pokémon | Carta | Set |
+Colunas: # | Margem venda % | ROI aquisição % | COMC$ | Ref$ | Spread$ | Pokémon | Carta | Set |
 Idioma | Tipo | Ref | Conf | Status | Links
-- `Desconto%` = (ref − COMC)/ref; `Spread$` = ref − COMC (bruto, sem taxas);
-  `ROI bruto%` = spread/COMC (nomenclatura do operador, 2026-09-02);
+- `Margem venda %` = (ref − COMC)/ref; `Spread$` = ref − COMC (bruto, sem taxas);
+  `ROI aquisição %` = spread/COMC (nomenclatura do operador, 2026-09-02);
 - `Carta` = nome + número de coleção ("Pikachu 173/165");
 - `Tipo` = "Raw NM" / "Raw LP" (EX-NM só na revisão sem preço) ou o rótulo da nota do slab ("PSA 10",
   "CGC 10 Pristine", "BGS 10 Black Label");
@@ -65,8 +65,8 @@ _LEGACY_PROXY_SOURCE = "pricecharting-proxy"   # JSON antigo: bucket genérico /
 
 _TABLE_COLS = [
     ("rank", "#"),
-    ("margin_pct", "Desconto%"),
-    ("roi_pct", "ROI bruto%"),
+    ("margin_pct", "Margem venda %"),
+    ("roi_pct", "ROI aquisição %"),
     ("comc_price", "COMC$"),
     ("tcg_reference", "Ref$"),
     ("spread_abs", "Spread$"),
@@ -93,6 +93,7 @@ FUNNEL_LABELS = [
     ("skip_raw_in_slab", "Ignoradas: solta na passada de slabs"),
     ("skip_grade_unparsed", "Ignoradas: nota do slab não reconhecida"),
     ("skip_grade_out_of_scope", "Ignoradas: nota fora do escopo"),
+    ("skip_other_set", "Ignoradas: carta de OUTRO set na mesma vitrine"),
     ("skip_condition", "Ignoradas: condição fora do permitido (NM em todas as eras; "
                        "EX-NM vai para revisão sem preço; LP só com referência LP)"),
     ("skip_language", "Ignoradas: idioma não selecionado"),
@@ -125,9 +126,15 @@ FUNNEL_LABELS = [
     ("low_confidence", "Balde low-confidence (antes da dedupe)"),
     ("dedup_dropped", "Duplicadas removidas (mesma listagem vista mais de uma vez)"),
     ("listing_errors", "Listagens com erro interno (puladas)"),
-    ("comc_errors", "Sets bloqueados na COMC"),
+    ("reference_errors", "FONTE DE PREÇO (TCGplayer/tcgcsv) FORA DO AR — grupo não varrido"),
+    ("sets_wrong_path", "Sets NÃO varridos: caminho do catálogo aponta para outro set"),
+    ("sets_other_language_only", "Sets em que NENHUMA carta estava no idioma pedido (conferir o caminho)"),
+    ("sets_empty", "Sets com a vitrine VAZIA na COMC (conferir o caminho do catálogo)"),
+    ("sets_without_reference", "Sets SEM nenhuma fonte de preço (cartas não avaliadas)"),
+    ("comc_errors", "Sets/passadas que a COMC bloqueou ou não carregou"),
     ("comc_aborted", "RUN ABORTADO (browser fechado / COMC inacessível) — sets restantes não varridos"),
-    ("comc_partial_sets", "Sets/passadas truncados (bloqueio no meio)"),
+    ("run_stopped_early", "RUN PARADO ANTES DO FIM (tempo máximo ou interrupção) — sets restantes não varridos"),
+    ("comc_partial_sets", "Sets/passadas truncados (bloqueio/falha no meio)"),
     ("sets_capped_max_english", "Sets/passadas cortados por --max-selected"),
 ]
 _KNOWN_FUNNEL_KEYS = {k for k, _ in FUNNEL_LABELS}
@@ -179,6 +186,10 @@ def classify_row(row: dict, trust: float = TRUST_CONFIDENCE,
     - `ref~proxy` / `ref=coluna(antigo)` — JSON gravado antes da PR A (formato antigo);
     - `TCG÷vendas-raw(m)`  — raw NM: TCGplayer market >40% longe da mediana de vendas de
       carta solta (plausibilidade; o preço NÃO é trocado);
+    - `impressão≠ref(…)`   — raw NM: oferta e referência são impressões diferentes (1st
+      edition, reverse, shadowless, cosmos, staff, prerelease, jumbo…);
+    - `versão-especial(…)` — a oferta é uma versão da carta que a referência não nomeia
+      ("Pokemon League", "#49.2"): raw, LP e slab;
     - `desconto-extremo(≥N%)` — desconto ≥ `extreme_pct`: bom demais, revisar (nunca descartar).
     Baixa liquidez (≥3 vendas só em 365 dias) NÃO entra aqui — é nota (`row_notes`).
     """
@@ -217,6 +228,10 @@ def classify_row(row: dict, trust: float = TRUST_CONFIDENCE,
         reasons.append("ref~proxy")
     elif source == _LEGACY_COLUMN_SOURCE:
         reasons.append("ref=coluna(antigo)")
+    if row.get("card_variation"):
+        reasons.append(f"versão-especial({row['card_variation']})")
+    if source == "tcgplayer" and row.get("ref_variant_issue"):
+        reasons.append(f"impressão≠ref({row['ref_variant_issue']})")
     raw_med = _float_or_none(row.get("raw_sales_median"))
     if source == "tcgplayer" and raw_med and ref > 0 and \
             abs(ref - raw_med) / ref > RAW_SALES_DEVIATION_MAX:

@@ -3,7 +3,7 @@
 Trava: uma coluna `Links` com "[oferta](COMC) · [referência](onde conferir o preço)",
 `Carta` = nome+número, `Pokémon`, `Tipo` (Raw NM/EX-NM/LP ou a nota do slab), `Ref`
 (fonte do preço), `Status` OK/MATCH_REVIEW com motivos + notas — linha suspeita
-marcada, nunca escondida. Métricas: Desconto%, ROI bruto%, Spread$ (nunca "lucro").
+marcada, nunca escondida. Métricas: Margem venda %, ROI aquisição %, Spread$ (nunca "lucro").
 """
 import comc_scanner.reporter as reporter_mod
 from comc_scanner.models import ComcListing, Deal, TcgPrice, TcgProduct
@@ -176,7 +176,7 @@ def test_columns_and_ranking_order():
                           label="g", top_n=50)
     header = _header(out)
     assert header.count("|") == 18  # 17 colunas
-    expected = ["#", "Desconto%", "ROI bruto%", "COMC$", "Ref$", "Spread$", "Pokémon", "Carta",
+    expected = ["#", "Margem venda %", "ROI aquisição %", "COMC$", "Ref$", "Spread$", "Pokémon", "Carta",
                 "Set", "Idioma", "Tipo", "Ref", "Conf", "Status", "Vendedor", "Revisão aquisição", "Links"]
     assert [c.strip() for c in header.strip().strip("|").split("|")] == expected
     assert "lucro" not in out.lower()
@@ -186,7 +186,7 @@ def test_title_and_docstring_use_operator_vocabulary():
     out = render_markdown([_deal()], label="g", top_n=50)
     assert "(ROI bruto → desconto → spread)" in out.splitlines()[0]
     assert "lucro" not in reporter_mod.__doc__.lower()
-    assert "Spread$" in reporter_mod.__doc__ and "ROI bruto%" in reporter_mod.__doc__
+    assert "Spread$" in reporter_mod.__doc__ and "ROI aquisição %" in reporter_mod.__doc__
 
 
 def test_legacy_row_with_profit_abs_only_renders_spread_column():
