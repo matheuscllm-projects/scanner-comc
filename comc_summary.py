@@ -38,7 +38,8 @@ from comc_scanner.reporter import (EXTREME_DISCOUNT_PERCENT, TRUST_CONFIDENCE, c
 
 CLEAN_TITLE = "## 🟢 Oportunidades OK (match confiável + preço de referência real)"
 REVIEW_TITLE = ("## ⚠️ MATCH_REVIEW — validar manualmente (confiança baixa, preço mid/low, "
-                "vendas<3, coluna÷vendas, TCG÷vendas-raw ou desconto extremo)")
+                "vendas<3, coluna÷vendas, TCG÷vendas-raw, market÷médio, "
+                "market÷menor-anúncio ou desconto extremo)")
 EMPTY_BUCKET = "_(nenhuma linha neste balde)_"
 
 
@@ -257,7 +258,8 @@ def build_grading_markdown(payload: dict, group: int | None = None) -> str:
         "nota). Valores brutos: sem taxa de venda, frete ou imposto além do custo de graduar. "
         "A pontuação é régua de ordenação, não previsão. `retorno-extremo` = retorno esperado "
         "bom demais (≥300%): conferir as vendas da nota máxima antes de confiar. "
-        "`baixa-liquidez(365d)` é nota, não muda o status. O scanner reporta dados; não é "
+        "`cru:market÷médio` = o valor cru está muito acima (1,4×) do preço médio dos anúncios do "
+        "TCGplayer. `baixa-liquidez(365d)` é nota, não muda o status. O scanner reporta dados; não é "
         "recomendação de compra._",
         "",
     ]
@@ -294,6 +296,11 @@ def build_markdown(payload: dict, group: int | None = None,
     warning = _top_n_warning(payload)
     if warning:
         header.append(warning)
+    checked = [row for row in ok + review if row.get("raw_check")]
+    unchecked = sum(row["raw_check"] != "ok" for row in checked)
+    if unchecked:
+        header.append(f"- ⚠️ Comparação com vendas reais (PriceCharting) não rodou em {unchecked} "
+                      f"de {len(checked)} cartas soltas NM: nelas o preço de referência é só o do TCGplayer")
     trust, extreme = _trust(payload), _extreme(payload)
     if sensitivity:
         operational = max(sensitivity)
@@ -334,7 +341,13 @@ def build_markdown(payload: dict, group: int | None = None,
         "longe da mediana de vendas de carta solta no PriceCharting — só plausibilidade, o "
         "preço não muda) ou `desconto-extremo` (desconto ≥ teto do run: bom demais, "
         "revisar) — conferir manualmente antes de qualquer "
-        "decisão. `baixa-liquidez(365d)` é nota, não muda o status: ≥3 vendas só em 365 "
+        "decisão. `market÷médio` e `market÷menor-anúncio` = o preço de mercado do TCGplayer está "
+        "muito acima do preço médio (1,4×) ou do menor anúncio (2×) de lá: referência duvidosa; em set "
+        "antigo (até 2019) `market÷menor-anúncio` é só aviso, porque a cópia mais barata costuma "
+        "ser estragada. "
+        "`sem-checagem-de-vendas` (nota) = não deu para comparar com vendas reais. "
+        "`TCGplayer-a-partir-de` (nota) = lá já há cópia, de qualquer condição, por esse preço. "
+        "`baixa-liquidez(365d)` é nota, não muda o status: ≥3 vendas só em 365 "
         "dias (não em 180). "
         "`PC vendas <nota|LP> (n=…, mês..mês)` = mediana de ≥3 vendas concluídas da mesma "
         "carta, variante, certificadora e nota (ou LP explícito, para raw LP). "

@@ -47,6 +47,9 @@ from dataclasses import dataclass
 from .grading import Grade
 from .ranking import UNRANKED
 
+# TCGplayer market acima disto × o preço médio dos anúncios (mid) = referência duvidosa.
+MARKET_OVER_MID_MAX = 1.4
+
 # Referência válida (não "thin") = ≥3 vendas comparáveis, como nos slabs.
 MIN_COMPARABLE_SALES = 3
 # Censo com menos graduadas que isto = página fina/duplicada (guarda do outlook).
@@ -329,6 +332,7 @@ def classify_grading_row(row: dict, trust: float = 0.90) -> tuple[str, list[str]
     Motivos de REVISAR:
     - `confiança<x`           — match carta↔catálogo abaixo do limiar do run;
     - `cru:mid|low`           — valor cru veio de fallback do TCGplayer (não é venda);
+    - `cru:market÷médio(m)`   — valor cru acima de 1,4× o preço médio dos anúncios;
     - `versão-especial(…)`    — versão da carta que a referência não nomeia ("#49.2");
     - `cru:impressão≠ref(…)`  — valor cru é de outra impressão (1st/reverse/jumbo…);
     - `vendas<3(n=…)`         — nota máxima com só 1–2 vendas comparáveis;
@@ -347,6 +351,9 @@ def classify_grading_row(row: dict, trust: float = 0.90) -> tuple[str, list[str]
     field = str(row.get("price_field") or "").strip()
     if field and field != "market":
         reasons.append(f"cru:{field}")
+    mid, raw = _num(row, "tcg_mid"), _num(row, "tcg_reference")
+    if field == "market" and mid and raw and raw > mid * MARKET_OVER_MID_MAX:
+        reasons.append(f"cru:market÷médio({mid:.2f})")
     if row.get("card_variation"):
         reasons.append(f"versão-especial({row['card_variation']})")
     if row.get("ref_variant_issue"):

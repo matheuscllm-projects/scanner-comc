@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 — 2026-12-22 — sinais de referência duvidosa na carta solta
+
+Pedido do operador ("Aplique os cinco"), para reduzir oferta falsa:
+- `market÷médio(m)`: o market do TCGplayer passa de 1,4× o preço médio dos anúncios →
+  MATCH_REVIEW (vale também para o valor cru do modo grading).
+- `market÷menor-anúncio(m)`: passa de 2× o menor anúncio → MATCH_REVIEW; em set antigo (até 2019), só nota.
+- `TCGplayer-a-partir-de(m)`: já existe cópia no TCGplayer pelo preço da COMC ou menos (nota, só em set recente).
+- `sem-checagem-de-vendas`: a trava que compara com vendas reais do PriceCharting não rodou
+  para a carta (site bloqueado ou carta sem página). Antes a linha saía OK sem avisar. A entrega
+  mostra no topo em quantas cartas isso aconteceu.
+- O JSON do run ganha `tcg_low`, `tcg_mid` e `raw_check`. Nenhuma regra de margem mudou.
+
 ## 0.5.2 — 2026-12-22 — revisão: set errado, variante errada e falhas silenciosas
 
 **Preço errado (falso positivo / carta perdida):**

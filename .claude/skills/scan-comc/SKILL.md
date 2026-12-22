@@ -121,8 +121,8 @@ python comc_summary.py results/comc_deals_grupo<N>_latest.json -o results/comc-g
    para slab), lidos do JSON — nunca inventados.
 2. TODOS os baldes aparecem: 🟢 OK e ⚠️ MATCH_REVIEW (confiança <0.90, preço
    mid/low, `vendas<3` = só 1–2 vendas comparáveis, `coluna÷vendas`,
-   `TCG÷vendas-raw` ou `desconto-extremo`) — nenhuma linha
-   escondida; `baixa-liquidez(365d)` é nota, não muda status. Ordem = ranking
+   `TCG÷vendas-raw`, `market÷médio`, `market÷menor-anúncio` ou `desconto-extremo`) — nenhuma
+   linha escondida; `sem-checagem-de-vendas` e `TCGplayer-a-partir-de` são notas; `baixa-liquidez(365d)` é nota, não muda status. Ordem = ranking
    (ROI bruto → desconto % → spread US$ → popularidade do Pokémon). Nunca "lucro".
    **Diagnóstico** (pedido do operador): `scan --group all --min-price 5 --min-discount 10`
    e depois `comc_summary.py … --sensitivity 10,15,20`: faixas 10–14,99% e 15–19,99%

@@ -36,7 +36,7 @@ import time
 from pathlib import Path
 
 from .config import Settings
-from .grading_mode import classify_grading_row, grading_row_notes, is_grading_row
+from .grading_mode import MARKET_OVER_MID_MAX, classify_grading_row, grading_row_notes, is_grading_row
 from .models import STATUS_OK, STATUS_REVIEW, Deal
 from .ranking import sort_rows
 
@@ -55,6 +55,12 @@ COLUMN_DEVIATION_MAX = 0.30
 # Referência raw NM (TCGplayer market) mais longe que isto da mediana de vendas de carta
 # solta no PriceCharting → plausibilidade falhou → revisar (o preço NÃO muda).
 RAW_SALES_DEVIATION_MAX = 0.40
+# Referência duvidosa com dados do próprio TCGplayer (2026-12-22): market acima de 1,4× o
+# preço médio dos anúncios, ou acima de 2× o menor anúncio (mesmo limite dos scanners de
+# Dragon Ball e One Piece). O menor anúncio vale para QUALQUER condição: em set antigo costuma
+# ser uma cópia estragada, então ali o segundo sinal é só nota. Era desconhecida = revisa.
+MARKET_OVER_LOW_MAX = 2.0
+OLD_ERAS = ("vintage", "middle")
 # Desconto (%) a partir do qual a linha é "boa demais": vai para MATCH_REVIEW, nunca é
 # descartada (0 desliga). O run grava o valor usado no JSON (`extreme_discount_percent`).
 EXTREME_DISCOUNT_PERCENT = 60
@@ -171,6 +177,27 @@ def _float_or_none(value: object) -> float | None:
         return None
 
 
+def reference_doubts(row: dict) -> tuple[list[str], list[str]]:
+    """(motivos, notas) de referência raw duvidosa, só com o que o TCGplayer já informa.
+    Dado ausente ou zero = sem sinal."""
+    if _source(row) != "tcgplayer" or _price_field(row) != TRUSTED_PRICE_FIELD:
+        return [], []
+    ref = _float_or_none(row.get("tcg_reference")) or 0.0
+    low, mid = _float_or_none(row.get("tcg_low")), _float_or_none(row.get("tcg_mid"))
+    reasons: list[str] = []
+    notes: list[str] = []
+    if mid and mid > 0 and ref > mid * MARKET_OVER_MID_MAX:
+        reasons.append(f"market÷médio({mid:.2f})")
+    old = str(row.get("era") or "") in OLD_ERAS
+    if low and low > 0:
+        if ref > low * MARKET_OVER_LOW_MAX:
+            text = f"market÷menor-anúncio({low:.2f})"
+            (notes if old else reasons).append(text)
+        elif not old and low <= (_float_or_none(row.get("comc_price")) or 0.0):
+            notes.append(f"TCGplayer-a-partir-de({low:.2f})")
+    return reasons, notes
+
+
 def classify_row(row: dict, trust: float = TRUST_CONFIDENCE,
                  extreme_pct: int = EXTREME_DISCOUNT_PERCENT) -> tuple[str, list[str]]:
     """(status, motivos) de uma linha. OK só quando: confiança ≥ trust E a referência é
@@ -190,6 +217,8 @@ def classify_row(row: dict, trust: float = TRUST_CONFIDENCE,
       edition, reverse, shadowless, cosmos, staff, prerelease, jumbo…);
     - `versão-especial(…)` — a oferta é uma versão da carta que a referência não nomeia
       ("Pokemon League", "#49.2"): raw, LP e slab;
+    - `market÷médio(m)`    — raw NM: TCGplayer market acima de 1,4× o preço médio dos anúncios;
+    - `market÷menor-anúncio(m)` — idem, acima de 2× o menor anúncio (em set antigo é nota);
     - `desconto-extremo(≥N%)` — desconto ≥ `extreme_pct`: bom demais, revisar (nunca descartar).
     Baixa liquidez (≥3 vendas só em 365 dias) NÃO entra aqui — é nota (`row_notes`).
     """
@@ -236,6 +265,7 @@ def classify_row(row: dict, trust: float = TRUST_CONFIDENCE,
     if source == "tcgplayer" and raw_med and ref > 0 and \
             abs(ref - raw_med) / ref > RAW_SALES_DEVIATION_MAX:
         reasons.append(f"TCG÷vendas-raw({raw_med:.2f})")
+    reasons.extend(reference_doubts(row)[0])
     disc = _float_or_none(row.get("margin_pct"))
     if extreme_pct and disc is not None and disc >= extreme_pct:
         reasons.append(f"desconto-extremo(≥{int(extreme_pct)}%)")
@@ -244,10 +274,16 @@ def classify_row(row: dict, trust: float = TRUST_CONFIDENCE,
 
 def row_notes(row: dict) -> list[str]:
     """Notas informativas que NÃO mudam o status: `baixa-liquidez(365d)` quando a
-    referência só juntou ≥3 vendas na janela de 365 dias (`ref_liquidity == "low"`)."""
+    referência só juntou ≥3 vendas na janela de 365 dias (`ref_liquidity == "low"`);
+    `sem-checagem-de-vendas` quando o market do TCGplayer não pôde ser comparado com vendas;
+    `TCGplayer-a-partir-de(m)` quando lá já há cópia, de qualquer condição, pelo preço da
+    COMC ou menos (só set recente); `market÷menor-anúncio(m)` em set antigo."""
     notes: list[str] = []
     if str(row.get("ref_liquidity") or "") == "low":
         notes.append("baixa-liquidez(365d)")
+    if str(row.get("raw_check") or "") in ("error", "missing"):
+        notes.append("sem-checagem-de-vendas")
+    notes.extend(reference_doubts(row)[1])
     return notes
 
 

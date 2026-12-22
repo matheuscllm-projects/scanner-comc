@@ -537,13 +537,16 @@ class Scanner:
                                    variants=self._listing_variants(deal.listing))
         except PcError as exc:
             st.bump("raw_plausibility_error")
+            deal.raw_check = "error"
             log.warning("PriceCharting (plausibilidade raw) falhou: %s", exc)
             return
         if ref is None:
             st.bump("raw_plausibility_missing")
+            deal.raw_check = "missing"
             return
         deal.raw_sales_median, deal.raw_sales_n, deal.raw_sales_label = ref.price, ref.n_sales, ref.label
         st.bump("raw_plausibility_ok")
+        deal.raw_check = "ok"
 
     def _process_grading(self, deal: Deal, st: FunnelStats) -> Deal | None:
         """Modo grading (operador, 2026-11-16): a listagem solta NM já identificada vira
@@ -665,6 +668,7 @@ class Scanner:
             st.bump("match_failed")
             self.reporter.add_unpriced(listing, "carta/variante sem identificação segura no catálogo")
             return None
+        deal.era = era  # `classify_row` lê a era: o menor anúncio em set antigo é só nota
         if not self._chase_ok(deal.product):
             st.bump("skip_rarity")
             return None
@@ -704,8 +708,9 @@ class Scanner:
             # vendas eBay, gráfico, PSA 10/9) — só para deals aprovados (1-2 requests cada).
             # O PREÇO continua o TCGplayer market; sem página/erro → link do TCGplayer.
             # Breaker PRÓPRIO: falha do link (cosmético) nunca suspende slabs/LP.
-            url = None
+            url, link_failed = None, False
             if self._pc_link_down:
+                link_failed = True
                 st.bump("pc_link_error")
             else:
                 try:
@@ -713,6 +718,7 @@ class Scanner:
                                            deal.product.set_name, cache_dir=s.pc_cache_dir,
                                            variants=self._listing_variants(listing))
                 except PcError as exc:
+                    link_failed = True
                     self._pc_link_errors += 1
                     st.bump("pc_link_error")
                     log.warning("PriceCharting (link) falhou (%d seguidas): %s", self._pc_link_errors, exc)
@@ -727,8 +733,11 @@ class Scanner:
                         deal.ref_url = url
                     else:
                         st.bump("pc_link_missing")
-            if url and s.raw_plausibility:
-                self._raw_plausibility(deal, st)
+            if s.raw_plausibility:
+                if url:
+                    self._raw_plausibility(deal, st)
+                else:
+                    deal.raw_check = "error" if link_failed else "missing"
         status, reasons = classify_row(deal.as_row(), trust=s.trust_confidence,
                                        extreme_pct=s.extreme_discount_percent)
         deal.status, deal.review_reasons = status, tuple(reasons)

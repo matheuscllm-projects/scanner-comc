@@ -111,6 +111,9 @@ class Deal:
     raw_sales_median: float | None = None
     raw_sales_n: int = 0
     raw_sales_label: str = ""
+    # A checagem acima rodou? "ok" | "missing" (sem ≥3 vendas/sem página) | "error" (fonte
+    # fora) | "" (não se aplica/desligada). Sem ela a linha sai anotada, nunca calada.
+    raw_check: str = ""
     # Impressão da oferta ≠ da referência raw usada (1st/reverse/jumbo…) → MATCH_REVIEW.
     ref_variant_issue: str = ""
     # Versão especial da oferta que a referência (raw OU slab) não nomeia → MATCH_REVIEW.
@@ -164,6 +167,11 @@ class Deal:
             "raw_sales_median": self.raw_sales_median,
             "raw_sales_n": self.raw_sales_n,
             "raw_sales_label": self.raw_sales_label,
+            "raw_check": self.raw_check,
+            # Menor anúncio (qualquer condição) e preço médio do TCGplayer, do MESMO subtipo da
+            # referência: só sinal de referência duvidosa, nunca viram preço.
+            "tcg_low": self.price.low if self.ref_source == "tcgplayer" else None,
+            "tcg_mid": self.price.mid if self.ref_source == "tcgplayer" else None,
             "ref_variant_issue": self.ref_variant_issue,
             "card_variation": self.card_variation,
             "era": self.era,
