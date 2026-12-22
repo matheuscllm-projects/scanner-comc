@@ -85,6 +85,17 @@ def _section(title: str, rows: list[dict], trust: float,
     return lines
 
 
+def _missing_pages_warning(payload: dict) -> str | None:
+    """Modo ``--paginas-salvas``: carta sem página salva não foi avaliada, e isso não é "sem oferta"."""
+    funnel = payload.get("funnel") or {}
+    missing = sum(int(funnel.get(k) or 0) for k in
+                  ("slab_page_not_saved", "lp_page_not_saved", "grading_page_not_saved"))
+    if not missing:
+        return None
+    return (f"- ⚠️ FALTARAM PREÇOS: {missing} oferta(s) SEM AVALIAÇÃO porque a página da carta no "
+            "PriceCharting ainda não foi salva (lista em abrir.html). Ausência aqui não é ausência de oferta.")
+
+
 def _top_n_warning(payload: dict) -> str | None:
     top_n = payload.get("top_n")
     count = payload.get("count")
@@ -227,9 +238,7 @@ def build_grading_markdown(payload: dict, group: int | None = None) -> str:
     funnel = payload.get("funnel") or {}
     if funnel:
         header.append("- Funil: " + " · ".join(funnel_lines(funnel)))
-    warning = _top_n_warning(payload)
-    if warning:
-        header.append(warning)
+    header.extend(w for w in (_missing_pages_warning(payload), _top_n_warning(payload)) if w)
     header.append("")
     body = (_grading_section(GRADING_OK_TITLE, ok, trust)
             + _grading_section(GRADING_REVIEW_TITLE, review, trust))
@@ -293,9 +302,7 @@ def build_markdown(payload: dict, group: int | None = None,
     funnel = payload.get("funnel") or {}
     if funnel:
         header.append("- Funil: " + " · ".join(funnel_lines(funnel)))
-    warning = _top_n_warning(payload)
-    if warning:
-        header.append(warning)
+    header.extend(w for w in (_missing_pages_warning(payload), _top_n_warning(payload)) if w)
     checked = [row for row in ok + review if row.get("raw_check")]
     unchecked = sum(row["raw_check"] != "ok" for row in checked)
     if unchecked:

@@ -67,6 +67,10 @@ vendas raw do PriceCharting (`RAW_PLAUSIBILITY=true`) e desconto de pelo menos 6
 TCGplayer muito acima do preço médio ou do menor anúncio do próprio TCGplayer. Nenhuma
 delas substitui o preço de referência.
 
+PriceCharting refuses programs. With `--paginas-salvas data/pricecharting` the scanner reads the
+pages you opened and saved in your own browser instead (graded cards, LP and grading mode depend on
+them). Step by step in [docs/PAGINAS_SALVAS.md](docs/PAGINAS_SALVAS.md).
+
 Every run starts from scratch and uses only today's data (no resume cursor; the
 reference snapshot is re-downloaded; the per-card cache is dated). Run
 `python -m comc_scanner --help` for the full flag list.

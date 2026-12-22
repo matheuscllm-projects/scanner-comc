@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0 — 2026-12-22 — slabs avaliados de novo, com páginas salvas à mão
+
+- `scan --paginas-salvas PASTA`: preços do PriceCharting lidos das páginas que o operador abriu e
+  salvou no Chrome dele (mesmo formato do scanner do eBay), sem acessar o site. Vale para slabs,
+  LP, modo grading e a conferência da carta solta. O que falta sai em `PASTA/abrir.html`.
+- A versão da carta (comum, reverse, 1st, shadowless) tem que ser a da página salva; sem ela a
+  oferta fica sem avaliação, contada à parte e avisada no topo da entrega (`FALTARAM PREÇOS`).
+- Sem a opção, tudo continua como antes.
+
 ## 0.6.0 — 2026-12-22 — sinais de referência duvidosa na carta solta
 
 Pedido do operador ("Aplique os cinco"), para reduzir oferta falsa:

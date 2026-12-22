@@ -106,6 +106,12 @@ python -m comc_scanner scan --group <N|all>
   é alias legado), `--raw-only` / `--slabs-only`, `--iconic-only`, `--chase-only`,
   `--max-pages 3` (smoke rápido), `--top-n 400`.
 
+- **Slabs, LP e modo grading** dependem do PriceCharting, que recusa programas. Rode com
+  `--paginas-salvas data/pricecharting`: a 1ª busca grava `data/pricecharting/abrir.html`; o
+  operador abre cada link no Chrome dele e salva a página da carta (Ctrl+S, "Página da web,
+  somente HTML") na mesma pasta; repita o comando. Nunca abra nem salve essas páginas por
+  automação. Passo a passo em `docs/PAGINAS_SALVAS.md`.
+
 ## Passo 3 — entregar (ritual FIXO, contrato do repo, não negociável)
 
 O scan grava `results/comc_deals_grupo<N>_latest.json` (ou `comc_deals_all_latest.json`).

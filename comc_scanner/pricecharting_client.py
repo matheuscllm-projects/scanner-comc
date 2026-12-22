@@ -52,6 +52,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .grading import pc_price_key
+from .saved_pages import PageNotSaved, SavedPages
 
 BASE_URL = "https://www.pricecharting.com"
 HEADERS = {
@@ -102,6 +103,16 @@ log = logging.getLogger("comc_scanner.pricecharting")
 
 class PcError(RuntimeError):
     """Fonte PriceCharting FALHOU (rede, bloqueio, layout) — distinto de 'sem venda'."""
+
+
+class PcPageNotSaved(PcError):
+    """Modo ``--paginas-salvas``: falta a página desta carta na pasta (ou o arquivo não serve).
+    Não é bloqueio do site nem "carta sem venda", e nunca suspende as outras cartas."""
+
+    def __init__(self, url: str, why: str, key: str = ""):
+        super().__init__(f"página do PriceCharting {why}: {url}")
+        self.url, self.why = url, why   # endereço para a PESSOA abrir (busca ou página da carta)
+        self.key = key or url           # identidade da página pedida (carta + versão)
 
 
 _last_request_at = [0.0]
@@ -761,17 +772,70 @@ def _search_query(card_name, number, set_label) -> str:
                                 clean_card_name(card_name), qnum) if p)
 
 
+def search_url(card_name, number, set_label) -> str:
+    query = urllib.parse.quote(_search_query(card_name, number, set_label))
+    return f"{BASE_URL}/search-products?q={query}&type=prices"
+
+
+def page_words(variants: frozenset[str]) -> frozenset[str]:
+    """Palavras de versão que a página da carta tem que ter. "1st Edition Shadowless" mora na
+    página da 1st Edition: não existe página com as duas."""
+    words = frozenset(variants) & set(_PRINT_VARIANT_SLUG_WORD)
+    return words - {"shadowless"} if "1st" in words else words
+
+
+def _saved_path(card_name, number, set_label, variants: frozenset[str], pages: SavedPages) -> str:
+    """Página da carta entre as que a pessoa salvou; sem ela → ``PcPageNotSaved``. As mesmas
+    guardas de nome, número e set da busca, e a variante de impressão tem que ser EXATA: na
+    pasta pode estar só a página da reverse, e ela não serve para a carta comum."""
+    words = page_words(variants)
+    search = search_url(card_name, number, set_label)
+    key = " ".join((search, *sorted(words)))
+    names = dict.fromkeys((card_name, _OWNER_PREFIX.sub("", clean_card_name(card_name))))
+
+    def pick(paths) -> str | None:
+        found = (choose_variant_path(list(paths), name, number, set_label, words) for name in names)
+        return next((path for path in found if path), None)
+
+    path = pick(pages.paths())
+    if path:
+        pages.asked.pop(key, None)  # existe no site: volta a valer como nunca pedida
+        return path
+    refused = pages.refused_paths()
+    path = pick(refused)
+    if path:
+        raise PcPageNotSaved(BASE_URL + path, refused[path], key)
+    raise PcPageNotSaved(search, "ainda não foi salva", key)
+
+
+def _load_page(url: str, cache_dir: str | None, pages: SavedPages | None) -> str:
+    """HTML da página da carta: da pasta de páginas salvas (sem acessar o site) ou da rede."""
+    if pages is None:
+        return fetch_page(url, cache_dir=cache_dir)
+    try:
+        body = pages.read(url)
+    except (PageNotSaved, OSError) as exc:
+        raise PcPageNotSaved(url, "não pôde ser lida; salve de novo") from exc
+    # Arquivo com vendas do eBay que o leitor não enxerga, ou sem nenhuma tabela, pareceria "carta
+    # sem vendas". As outras lojas ficam fora da conta (o leitor nunca as usa), e tabela vazia é
+    # resposta válida: carta sem venda mesmo.
+    rows = set(re.findall(r'<tr\b[^>]*\bid=["\']?ebay-(\d+)', body, re.I))
+    if len(parse_sales(body)) * 2 < len(rows) or not re.search(r'completed-auctions-|id="?price_data\b', body):
+        raise PcPageNotSaved(url, "salva, mas não consegui ler as vendas; salve de novo como somente HTML")
+    return body
+
+
 def _product_path(card_name, number, set_label, cache_dir: str | None = None,
-                  variants: frozenset[str] = frozenset()) -> str | None:
+                  variants: frozenset[str] = frozenset(), pages: SavedPages | None = None) -> str | None:
     """Busca (nome+número+set) → ``choose_path`` (match exato) → path ``/game/...`` ou
     None. Rede/bloqueio → ``PcError``. Reverse/1st/shadowless têm página PRÓPRIA no
     PriceCharting (as vendas ficam lá, não na da carta comum): ela tem preferência."""
+    if pages is not None:
+        return _saved_path(card_name, number, set_label, variants, pages)
     set_name = pc_console_label(set_label)
     base_name = clean_card_name(card_name)
     num = norm_number(number)
-    query = _search_query(card_name, number, set_label)
-    body = fetch_page(f"{BASE_URL}/search-products?q={urllib.parse.quote(query)}&type=prices",
-                      cache_dir=cache_dir)
+    body = fetch_page(search_url(card_name, number, set_label), cache_dir=cache_dir)
     paths = search_card_paths(body)
     path = None
     if frozenset(variants) & set(_PRINT_VARIANT_SLUG_WORD):
@@ -790,19 +854,21 @@ def _product_path(card_name, number, set_label, cache_dir: str | None = None,
 
 
 def _product_page(card_name, number, set_label, cache_dir: str | None = None,
-                  variants: frozenset[str] = frozenset()) -> tuple[str, str] | None:
+                  variants: frozenset[str] = frozenset(),
+                  pages: SavedPages | None = None) -> tuple[str, str] | None:
     """Busca (nome+número+set) → ``choose_path`` (match exato, como sempre) → (url, html
     da página da carta), ou None quando nenhum resultado casa. Rede/bloqueio, ou página
     que carregou sem NENHUMA tabela de preço/vendas (layout mudou, bloqueio disfarçado)
     → ``PcError``: é erro de fonte, não "carta sem vendas"."""
     # Uma resolução só (``_product_path``): antes esta função repetia a busca inteira,
     # e toda melhoria de match ficava valendo só para o link, nunca para slab/LP.
-    path = _product_path(card_name, number, set_label, cache_dir=cache_dir, variants=variants)
+    path = _product_path(card_name, number, set_label, cache_dir=cache_dir, variants=variants,
+                         pages=pages)
     if not path:
         return None
     url = BASE_URL + path
-    page = fetch_page(url, cache_dir=cache_dir)
-    if not parse_grade_prices(page) and not parse_sales(page):
+    page = _load_page(url, cache_dir, pages)
+    if pages is None and not parse_grade_prices(page) and not parse_sales(page):
         raise PcError(f"PriceCharting sem tabelas de preço/vendas em {url} (layout mudou?)")
     return url, page
 
@@ -855,7 +921,7 @@ class GradingSnapshot:
 
 
 def grading_snapshot(card_name, number, set_label, grades, cache_dir: str | None = None,
-                     variants: frozenset[str] = frozenset()) -> GradingSnapshot | None:
+                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None) -> GradingSnapshot | None:
     """Nome+número+set+variante → página EXATA da variante → referências por nota
     (mesma regra dos slabs: mediana de vendas da MESMA certificadora+nota+variante),
     censo de população e volume. None = nenhuma página casa carta+variante (nunca usa
@@ -863,18 +929,21 @@ def grading_snapshot(card_name, number, set_label, grades, cache_dir: str | None
     set_name = clean_set_name(set_label)
     base_name = clean_card_name(card_name)
     num = norm_number(number)
-    query = _search_query(card_name, number, set_label)
-    body = fetch_page(f"{BASE_URL}/search-products?q={urllib.parse.quote(query)}&type=prices",
-                      cache_dir=cache_dir)
-    path = choose_variant_path(search_card_paths(body), card_name, number, set_label, variants)
+    if pages is None:
+        body = fetch_page(search_url(card_name, number, set_label), cache_dir=cache_dir)
+        path = choose_variant_path(search_card_paths(body), card_name, number, set_label, variants)
+    elif frozenset(variants) - _PAGE_NEUTRAL_VARIANTS <= set(_PRINT_VARIANT_SLUG_WORD):
+        path = _saved_path(card_name, number, set_label, variants, pages)
+    else:
+        path = None  # variante sem página própria: não adianta pedir para salvar
     if not path:
         log.info("PC: sem página da variante %s para '%s' #%s (%s).",
                  sorted(variants) or "comum", base_name, num, set_name)
         return None
     url = BASE_URL + path
-    page = fetch_page(url, cache_dir=cache_dir)
+    page = _load_page(url, cache_dir, pages)
     sales = parse_sales(page)
-    if not parse_grade_prices(page) and not sales:
+    if pages is None and not parse_grade_prices(page) and not sales:
         raise PcError(f"PriceCharting sem tabelas de preço/vendas em {url} (layout mudou?)")
     refs: dict[str, SalesRef | None] = {}
     comps_180d: dict[str, int] = {}
@@ -890,25 +959,25 @@ def grading_snapshot(card_name, number, set_label, grades, cache_dir: str | None
 # --- API usada pelo pipeline ---------------------------------------------------
 
 def product_page_url(card_name, number, set_label, cache_dir: str | None = None,
-                     variants: frozenset[str] = frozenset()) -> str | None:
+                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None) -> str | None:
     """URL da página EXATA da carta no PriceCharting (mesmo match nome+número+set dos
     slabs) — usada como link `[referência]` das cartas soltas (operador 2026-09-02: a
     página do PC é mais informativa: vendas eBay, gráfico, PSA 10/9). O PREÇO raw continua
     sendo o TCGplayer market. Sem match → None (o link cai no TCGplayer); PcError propaga."""
     # Só o path: uma página casada SEM tabelas (lançamento recente) ainda é link válido —
     # o check de tabelas de `_product_page` é para quem precisa de VENDAS (slab/LP).
-    path = _product_path(card_name, number, set_label, cache_dir=cache_dir, variants=variants)
+    path = _product_path(card_name, number, set_label, cache_dir=cache_dir, variants=variants, pages=pages)
     return BASE_URL + path if path else None
 
 
 def graded_reference(card_name, number, set_label, grade, cache_dir: str | None = None,
-                     variants: frozenset[str] = frozenset()) -> SalesRef | None:
+                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None) -> SalesRef | None:
     """Nome+número+set+nota → SalesRef (mediana de vendas da MESMA certificadora + nota +
     subcategoria + variante) ou None — nunca inventa. ``variants`` = ``variant_tokens``
     da listagem da COMC. A coluna EXATA da nota, quando a página tem, vai em
     ``column_price`` SÓ como informação: com 0 vendas comparáveis devolve None mesmo que
     a coluna exista (caso Luxray). 1–2 vendas → ``liquidity="thin"`` (MATCH_REVIEW)."""
-    found = _product_page(card_name, number, set_label, cache_dir, variants)
+    found = _product_page(card_name, number, set_label, cache_dir, variants, pages)
     if found is None:
         return None
     url, page = found
@@ -928,14 +997,15 @@ def graded_reference(card_name, number, set_label, grade, cache_dir: str | None 
 
 def raw_condition_reference(card_name, number, set_label, condition: str = "LP",
                             cache_dir: str | None = None,
-                            variants: frozenset[str] = frozenset()) -> SalesRef | None:
+                            variants: frozenset[str] = frozenset(),
+                            pages: SavedPages | None = None) -> SalesRef | None:
     """Carta SOLTA em condição LP → SalesRef (mediana de ≥3 vendas cujo título diz LP /
     Lightly Played, sem nota nem outra condição, mesma variante) ou None. Só "LP" é
     suportado (ValueError para outra condição: NM/EX-NM vêm do TCGplayer). LP nunca
     aceita amostra "thin" (1–2 vendas): sem ≥3 vendas não há referência."""
     if condition != "LP":
         raise ValueError(f"raw_condition_reference: só 'LP' é suportado (recebido {condition!r})")
-    found = _product_page(card_name, number, set_label, cache_dir, variants)
+    found = _product_page(card_name, number, set_label, cache_dir, variants, pages)
     if found is None:
         return None
     url, page = found
@@ -949,14 +1019,14 @@ def raw_condition_reference(card_name, number, set_label, condition: str = "LP",
 
 
 def raw_plausibility(card_name, number, set_label, cache_dir: str | None = None,
-                     variants: frozenset[str] = frozenset()) -> SalesRef | None:
+                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None) -> SalesRef | None:
     """TESTE DE PLAUSIBILIDADE da referência raw NM (operador, 2026-09-06): mediana
     de ≥3 vendas concluídas de carta SOLTA (qualquer condição, sem nota, mesma
     variante) em até 365 dias. NUNCA substitui o TCGplayer market — o pipeline só
     compara as duas e, se divergirem demais, manda a linha para MATCH_REVIEW
     (``reporter.RAW_SALES_DEVIATION_MAX``). Sem página/sem ≥3 vendas → None;
     rede/bloqueio → ``PcError``."""
-    found = _product_page(card_name, number, set_label, cache_dir, variants)
+    found = _product_page(card_name, number, set_label, cache_dir, variants, pages)
     if found is None:
         return None
     url, page = found

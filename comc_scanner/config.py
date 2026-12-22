@@ -173,6 +173,9 @@ class Settings:
     tcgcsv_force_refresh: bool = True    # sempre baixa o snapshot do dia (nunca reaproveita ontem)
     tcgdex_fallback: bool = True
     pc_cache_dir: str = field(default_factory=lambda: str(CACHE_DIR / "pc" / uuid4().hex))
+    # Pasta com páginas do PriceCharting que a PESSOA salvou no Chrome (--paginas-salvas):
+    # quando preenchida, o scanner lê só dela e nunca acessa o site.
+    saved_pages_dir: str = ""
     http_user_agent: str = "comc-scanner/0.3 (+https://github.com/matheus-tcg/scanner-comc)"
 
     cache_dir: Path = field(default=CACHE_DIR)
