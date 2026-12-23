@@ -615,25 +615,31 @@ class Scanner:
         funil: fonte falhou (`grading_pc_error`), sem página da variante
         (`grading_no_page`), nota máxima sem venda comparável
         (`grading_no_top_reference`) e nota máxima que não paga o custo total
-        (`grading_top_below_cost`). O que sobra entra na tabela com status OK ou
+        (`grading_top_below_cost`). As três primeiras vão para "conferir", sem preço, e o
+        padrão especial também, antes de consultar a fonte. O que sobra entra na tabela com status OK ou
         MATCH_REVIEW — nada é aprovado para compra; a decisão é do operador."""
         s = self.settings
+        if has_pattern(deal.product.name):
+            st.bump("grading_no_page")
+            self.reporter.add_unpriced(deal.listing, "versão com padrão especial, sem página de vendas "
+                                                     "própria: conferir")
+            return None
         plan = plan_for(s.grading_grader)
         outcome, snap = self._pc_guarded(
             grading_snapshot, deal.product.name, deal.product.number, deal.product.set_name,
             (plan.top, plan.second), **self._pc_source(deal.listing))
         if outcome == "not_saved":
             st.bump("grading_page_not_saved")
+            self.reporter.add_unpriced(deal.listing, "graduação: not_saved")
             self._want_page(deal, snap)
             return None
         if outcome == "pc_error":
             st.bump("grading_pc_error")
+            self.reporter.add_unpriced(deal.listing, "graduação: pc_error")
             return None
         if outcome != "ok":
             st.bump("grading_no_page")
-            if has_pattern(deal.product.name):
-                self.reporter.add_unpriced(deal.listing, "versão com padrão especial, sem página de vendas "
-                                                         "própria: conferir")
+            self.reporter.add_unpriced(deal.listing, "graduação: no_reference")
             return None
         case = build_case(plan, snap, comc_price=deal.listing.price,
                           raw_value=deal.tcg_reference,
@@ -641,6 +647,7 @@ class Scanner:
                           pokemon_rank=deal.pokemon_rank, copies=deal.listing.quantity)
         if case is None:
             st.bump("grading_no_top_reference")
+            self.reporter.add_unpriced(deal.listing, "graduação: no_reference")
             return None
         if case.spread_top <= 0:
             st.bump("grading_top_below_cost")

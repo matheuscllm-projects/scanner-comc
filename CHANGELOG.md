@@ -16,6 +16,14 @@
 - Carta Trainer com nome de bola: a "Nest Ball" não aceita mais venda "Nest Ball Poke Ball", e a
   "Master Ball" reverse voltou a usar as vendas da própria página.
 - O resumo do modo grading mostra as ofertas em "conferir", inclusive a do padrão especial.
+- O nome da bola só é ignorado quando a carta inteira é a Trainer ("Nest Ball", "Rocket's Master
+  Ball"). A "Eevee" comum não recebe mais o preço de um produto "Eevee Master Ball".
+- Bola fora da lista conta pelo nome dela, e padrão sem nome conhecido nunca é igual a outro: os
+  dois casos vão para "conferir" quando não há certeza.
+- Um padrão reconhecido não esconde mais o resto da versão: "(Master Ball Pattern) (Pokemon League)"
+  pede revisão se o produto não tem "Pokemon League". "(Staff)" só no produto também pede revisão.
+- Modo grading: carta com padrão, sem página, sem venda comparável ou com a fonte fora do ar aparece
+  em "conferir". Antes sumia. A conta que não paga o custo continua fora.
 
 ## 0.7.0 — 2026-12-22 — slabs avaliados de novo, com páginas salvas à mão
 

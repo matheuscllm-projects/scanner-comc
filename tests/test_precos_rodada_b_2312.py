@@ -68,14 +68,21 @@ def _site(monkeypatch, *titles, slug="eevee-74"):
                                   "Eevee (Master Ball Foil)"])
 @pytest.mark.parametrize("extra", [frozenset(), frozenset({"reverse"})])
 def test_ball_pattern_never_uses_the_common_page(monkeypatch, name, extra):
-    _site(monkeypatch, *["Eevee 074/131 PSA 10"] * 4, *["Eevee 074/131 LP"] * 4, *["Eevee 074/131"] * 4)
+    """A mesma página serve à "Eevee" (comum ou reverse) em todas as consultas, então o vazio da
+    carta com padrão vem do padrão, não de uma página que não servia a ninguém."""
+    rev = " Reverse Holo" if extra else ""
+    _site(monkeypatch, *[f"Eevee 074/131{rev}{end}" for end in (" PSA 10", " LP", "") for _ in range(4)],
+          slug="eevee-reverse-holo-74" if extra else "eevee-74")
     grade = parse_grade("PSA", "10")
-    args = (name, "074/131", PRE)
-    assert pc.product_page_url(*args, variants=extra) is None
-    assert pc.graded_reference(*args, grade, variants=extra) is None
-    assert pc.raw_condition_reference(*args, variants=extra) is None
-    assert pc.raw_plausibility(*args, variants=extra) is None
-    assert pc.grading_snapshot(*args, (grade,), variants=extra) is None
+
+    def lookups(card):
+        args = (card, "074/131", PRE)
+        snap = pc.grading_snapshot(*args, (grade,), variants=extra)
+        return [pc.product_page_url(*args, variants=extra), pc.graded_reference(*args, grade, variants=extra),
+                pc.raw_condition_reference(*args, variants=extra), pc.raw_plausibility(*args, variants=extra),
+                snap and snap.refs[grade.key]]
+    assert all(lookups("Eevee"))
+    assert lookups(name) == [None] * 5
 
 
 def test_ball_pattern_never_uses_the_saved_common_page(monkeypatch, tmp_path):

@@ -337,7 +337,9 @@ parse_graded_sales = parse_sales  # compatibilidade com o nome antigo
 # "Master Ball"/"Nest Ball" também são cartas Trainer, então quem chama informa o nome da carta.
 _BALL_NAMES = {f"{b} ball": b for b in (
     "master", "ultra", "great", "friend", "love", "quick", "dusk", "heavy", "level", "lure",
-    "moon", "fast", "premier", "luxury", "timer", "repeat", "nest", "net", "dive", "heal", "beast")}
+    "moon", "fast", "premier", "luxury", "timer", "repeat", "nest", "net", "dive", "heal", "beast",
+    "safari", "dream", "sport", "park", "cherish", "dual", "gs")}
+_BALL_NAMES.update({f"{t} ball": rf"(?:team\s+)?{t}" for t in ("aqua", "magma")})
 _BALL_NAMES["poke ball"] = r"pok(?:e\u0301?|é)"
 _PATTERN_NAMES: dict[str, re.Pattern[str]] = {
     **{token: re.compile(rf"\b{name}[\s-]*ball\b", re.I) for token, name in _BALL_NAMES.items()},
@@ -347,23 +349,79 @@ _PATTERN_NAMES: dict[str, re.Pattern[str]] = {
 }
 
 
+# Dono da bola no nome da Trainer: "Rocket's", "Team Rocket's", "Hisuian".
+_BALL_OWNER = r"(?:(?:team\s+)?[\w.]+(?:\s+[\w.]+)?['’]s\s+|team\s+\w+\s+|hisuian\s+)?"
+_PATTERN_TAIL = r"(?:[\s-]+(?:mirror|foil|holo|reverse|pattern)\b)*"
+# Bola fora da lista. "Ball Guy" é Trainer e "Ball Lightning" não é bola.
+_OTHER_BALL_RE = re.compile(rf"(?:([^\W\d_]+)[\s-]+)?\bball\b(?![\s-]+(?:guy|lightning)\b){_PATTERN_TAIL}", re.I)
+_NOT_A_BALL_NAME = frozenset(
+    "a an the and with of japanese english korean chinese german french italian spanish portuguese holo holofoil foil "
+    "reverse mirror pattern common uncommon rare secret promo card pokemon base stamp stamped edition".split())
+
+
 def _own_balls(card_name) -> list[re.Pattern[str]]:
-    """Bolas que fazem parte do nome da carta (Trainer "Nest Ball"). Colada em pattern/mirror/foil
-    a bola é o padrão, não o nome."""
-    name = re.sub(r"\[.*?\]", " ", clean_card_name(card_name))
+    """Bola que é o nome INTEIRO da carta Trainer ("Nest Ball", "Rocket's Master Ball"); em
+    "Eevee Master Ball" ela é o padrão. Colada em pattern/mirror/foil também é o padrão."""
+    name = re.sub(r"\s+", " ", re.sub(r"\[.*?\]", " ", clean_card_name(card_name))).strip()
     return [re.compile(rf"{rx.pattern}(?![\s-]+(?:pattern|mirror|foil)\b)", re.I)
-            for rx in _PATTERN_NAMES.values() if rx.search(name)]
+            for tok, rx in _PATTERN_NAMES.items()
+            if tok in _BALL_NAMES and re.fullmatch(_BALL_OWNER + rx.pattern, name, re.I)]
+
+
+def other_card_ball(offer_name: str, card_name) -> bool:
+    """A oferta traz o nome de OUTRA carta antes da bola que dá nome à Trainer ("Eevee Master Ball" ×
+    "Master Ball"). Prefixo separado por " - " ("Secret Rare - Nest Ball") não é nome."""
+    def words(text: str) -> set[str]:
+        return set(re.findall(r"[^\W\d_]+", re.sub(r"['’]", "", text).lower()))
+    for rx in _own_balls(card_name):
+        ball = rx.search(offer_name or "")
+        if ball:
+            before = re.split(r"\s+-\s+", offer_name[:ball.start()])[-1]
+            return bool(words(before) - words(clean_card_name(card_name)) - _NOT_A_BALL_NAME)
+    return False
+
+
+def _split_patterns(text: str, card_name="") -> tuple[frozenset[str], str]:
+    """(padrões citados, texto sem eles). Ver ``pattern_tokens``."""
+    text = text or ""
+    for rx in _own_balls(card_name):
+        text = rx.sub(" ", text, count=1)
+    found = set()
+    for tok, rx in _PATTERN_NAMES.items():
+        text, n = re.subn(rx.pattern + _PATTERN_TAIL, " | ", text, flags=re.I)
+        if n:
+            found.add(tok)
+    unnamed = _NOT_A_BALL_NAME | set(re.findall(r"[^\W\d_]+", clean_card_name(card_name).lower()))
+
+    def other(m: re.Match[str]) -> str:
+        word = (m.group(1) or "").lower()
+        if word and word not in unnamed:
+            found.add(f"{word} ball")
+            return " | "
+        found.add("pattern")
+        return f" {m.group(1) or ''} | "
+
+    text = _OTHER_BALL_RE.sub(other, text)
+    text, n = re.subn(r"\bpattern\b", " ", text, flags=re.I)
+    if n:
+        found.add("pattern")
+    return frozenset(found), text
 
 
 def pattern_tokens(text: str, card_name="") -> frozenset[str]:
     """Padrões especiais citados no texto ("master ball", "energy symbol"…), sem contar UMA vez a
     bola que é o próprio nome da carta: em "Nest Ball 123/131 Poke Ball" só a Poke Ball é padrão.
-    "pattern" sem nome conhecido vira o token genérico "pattern"."""
-    text = text or ""
-    for rx in _own_balls(card_name):
-        text = rx.sub(" ", text, count=1)
-    found = frozenset(tok for tok, rx in _PATTERN_NAMES.items() if rx.search(text))
-    return found or frozenset({"pattern"} if re.search(r"\bpattern\b", text, re.I) else ())
+    Bola fora da lista vira "<palavra> ball". O token "pattern" quer dizer padrão que não dá para
+    identificar: não pode ser tratado como igual a nenhum outro, nem a outro "pattern"."""
+    return _split_patterns(text, card_name)[0]
+
+
+def strip_known_variants(text: str) -> str:
+    """O texto sem os padrões especiais e sem as variantes de ``variant_tokens``."""
+    text = _split_patterns(text)[1]
+    for _, rx in _VARIANT_PATTERNS:
+        text = rx.sub(" ", text)
+    return text.replace("|", " ")
 
 
 _VARIANT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
