@@ -659,9 +659,11 @@ class Scanner:
             (listing.condition or "").strip().lower() == "lp"
 
     def process_listing(self, listing, index: TcgIndex, ctx: str | None, kind: str,
-                        stats: FunnelStats | None = None, era: str = "") -> Deal | None:
+                        stats: FunnelStats | None = None, era: str = "",
+                        other_set: bool = False) -> Deal | None:
         """Funil completo de UMA listagem (spec §2-§7). Retorna o Deal aprovado
-        (status OK ou MATCH_REVIEW) ou None; cada saída é contada em `stats`."""
+        (status OK ou MATCH_REVIEW) ou None; cada saída é contada em `stats`.
+        ``other_set``: a carta é de um set sem preço carregado neste run → conferir."""
         s = self.settings
         st = stats if stats is not None else self.stats
         st.bump("seen")
@@ -722,6 +724,9 @@ class Scanner:
                 listing,
                 f"{language_label(listing.language)}: descoberta sem referência do mesmo idioma",
             )
+            return None
+        if other_set:
+            self.reporter.add_unpriced(listing, "carta de outro set, sem preço carregado neste run: conferir")
             return None
         deal = match(listing, index, s, context_set_key=ctx)
         if deal is None:
@@ -924,18 +929,20 @@ class Scanner:
                             for _page, listings in self._own_pages(scraper, ts, year, slug, graded):
                                 set_yielded = True
                                 for L in listings:
-                                    if index.resolve_set(L.set_hint, ctx) in (None, ctx) and \
-                                            not self._belongs(ts.name, L.set_hint):
-                                        # Carta de um set que não está carregado neste run: nunca
-                                        # herda o preço deste set só por estar na mesma vitrine.
-                                        self.stats.bump("seen")
+                                    # Carta de um set que não está carregado neste run ("Base Set
+                                    # 2" sem o Base Set 2): nunca herda o preço deste set nem o de
+                                    # um irmão carregado. Vai para a lista de conferir.
+                                    owner = index.resolve_set(L.set_hint, ctx)
+                                    other_set = not self._belongs(
+                                        ts.name if owner in (None, ctx) else owner, L.set_hint)
+                                    if other_set:
                                         self.stats.bump("skip_other_set")
-                                        continue
-                                    if self._variant_ok(L):
+                                    elif self._variant_ok(L):
                                         english_seen += 1
                                         set_selected += 1
                                     try:
-                                        deal = self.process_listing(L, index, ctx, kind, era=ts.era)
+                                        deal = self.process_listing(L, index, ctx, kind, era=ts.era,
+                                                                    other_set=other_set)
                                     except Exception:  # noqa: BLE001 — 1 listagem não derruba o run
                                         self.stats.bump("listing_errors")
                                         log.exception("Listagem falhou e foi pulada: %s", L.url)

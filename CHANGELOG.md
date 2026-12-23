@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.1 — 2026-12-23 — padrão de bola e set irmão não usam mais o preço de outra carta
+
+- "Eevee (Master Ball Pattern)", "(Poke Ball Pattern)", "Master Ball Foil" e as outras bolas agora
+  são reconhecidas como versão própria. Antes o slab e a LP dessas cartas usavam a página de preço
+  da carta comum; agora saem em "conferir", sem preço.
+- Venda de cópia com bola não entra mais na conta da carta comum. A carta Trainer que se chama
+  "Master Ball" ou "Poke Ball" continua com a página dela.
+- Carta de um set que não foi carregado no run (Base Set 2 na vitrine de outro set) não recebe mais
+  o preço de um set parecido, nem some: aparece em "conferir".
+
 ## 0.7.0 — 2026-12-22 — slabs avaliados de novo, com páginas salvas à mão
 
 - `scan --paginas-salvas PASTA`: preços do PriceCharting lidos das páginas que o operador abriu e

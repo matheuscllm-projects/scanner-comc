@@ -18,13 +18,13 @@ from .models import ComcListing, Deal, TcgCard, TcgPrice
 from .normalize import (
     fuzzy_ratio, is_non_holo, normalize_name, parse_number, parse_set_total, subtype_hint,
 )
-from .pricecharting_client import clean_card_name, variant_tokens
+from .pricecharting_client import _BALL_VARIANTS, clean_card_name, variant_tokens
 from .tcg_index import TcgIndex
 
 # Variantes que a referência do TCGplayer só cobre quando o PRODUTO as nomeia. "promo" e
 # "classic" ficam fora (são nome de set); 1st/reverse são conferidas no subtipo.
 _PRODUCT_VARIANTS = frozenset({"shadowless", "staff", "prerelease", "cosmos", "error",
-                               "signed", "metal", "jumbo", "custom"})
+                               "signed", "metal", "jumbo", "custom"}) | _BALL_VARIANTS
 _QUALIFIER_RE = re.compile(r"\(([^)]*)\)?")
 _NAME_TIE = 3.0  # nomes a menos de 3 pontos do melhor são empate
 # Palavras que não distinguem um padrão do outro: a COMC escreve "Master Ball Mirror Foil"

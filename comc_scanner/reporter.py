@@ -99,7 +99,7 @@ FUNNEL_LABELS = [
     ("skip_raw_in_slab", "Ignoradas: solta na passada de slabs"),
     ("skip_grade_unparsed", "Ignoradas: nota do slab não reconhecida"),
     ("skip_grade_out_of_scope", "Ignoradas: nota fora do escopo"),
-    ("skip_other_set", "Ignoradas: carta de OUTRO set na mesma vitrine"),
+    ("skip_other_set", "Sem preço: carta de OUTRO set, não carregado neste run (conferir)"),
     ("skip_condition", "Ignoradas: condição fora do permitido (NM em todas as eras; "
                        "EX-NM vai para revisão sem preço; LP só com referência LP)"),
     ("skip_language", "Ignoradas: idioma não selecionado"),
