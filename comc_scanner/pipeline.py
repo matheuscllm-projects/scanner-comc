@@ -36,11 +36,11 @@ from .grading_mode import build_case, classify_grading_row, effective_cost, plan
 from .iconic import match_iconic
 from .languages import detect_language, language_label
 from .margin import gross_margin
-from .matcher import match
+from .matcher import match, pattern_issue
 from .models import Deal
 from .normalize import normalize_set, set_aliases
-from .pricecharting_client import (PcError, PcPageNotSaved, graded_reference, grading_snapshot, page_words, product_page_url,
-                                   raw_condition_reference, raw_plausibility,
+from .pricecharting_client import (PcError, PcPageNotSaved, graded_reference, grading_snapshot, has_pattern, page_words,
+                                   product_page_url, raw_condition_reference, raw_plausibility,
                                    variant_tokens)
 from .ranking import sort_key
 from .reporter import Reporter, classify_row
@@ -631,6 +631,9 @@ class Scanner:
             return None
         if outcome != "ok":
             st.bump("grading_no_page")
+            if has_pattern(deal.product.name):
+                self.reporter.add_unpriced(deal.listing, "versão com padrão especial, sem página de vendas "
+                                                         "própria: conferir")
             return None
         case = build_case(plan, snap, comc_price=deal.listing.price,
                           raw_value=deal.tcg_reference,
@@ -732,6 +735,11 @@ class Scanner:
         if deal is None:
             st.bump("match_failed")
             self.reporter.add_unpriced(listing, "carta/variante sem identificação segura no catálogo")
+            return None
+        pattern = pattern_issue(listing, deal.product.name)
+        if pattern:  # antes de raridade, margem e página: o produto casado não é o da oferta
+            st.bump("pattern_mismatch")
+            self.reporter.add_unpriced(listing, f"versão diferente da referência ({pattern}): conferir")
             return None
         deal.era = era  # `classify_row` lê a era: o menor anúncio em set antigo é só nota
         if not self._chase_ok(deal.product):

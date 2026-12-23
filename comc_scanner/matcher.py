@@ -18,13 +18,13 @@ from .models import ComcListing, Deal, TcgCard, TcgPrice
 from .normalize import (
     fuzzy_ratio, is_non_holo, normalize_name, parse_number, parse_set_total, subtype_hint,
 )
-from .pricecharting_client import _BALL_VARIANTS, clean_card_name, variant_tokens
+from .pricecharting_client import clean_card_name, pattern_tokens, variant_tokens
 from .tcg_index import TcgIndex
 
 # Variantes que a referência do TCGplayer só cobre quando o PRODUTO as nomeia. "promo" e
 # "classic" ficam fora (são nome de set); 1st/reverse são conferidas no subtipo.
 _PRODUCT_VARIANTS = frozenset({"shadowless", "staff", "prerelease", "cosmos", "error",
-                               "signed", "metal", "jumbo", "custom"}) | _BALL_VARIANTS
+                               "signed", "metal", "jumbo", "custom"})
 _QUALIFIER_RE = re.compile(r"\(([^)]*)\)?")
 _NAME_TIE = 3.0  # nomes a menos de 3 pontos do melhor são empate
 # Palavras que não distinguem um padrão do outro: a COMC escreve "Master Ball Mirror Foil"
@@ -123,6 +123,21 @@ def _pick_variant(
     return min(final, key=ref), best, len(final) > 1 or (top == 0 and len(tied) > 1)
 
 
+def pattern_issue(listing: ComcListing, product_name: str) -> str:
+    """Padrão especial (bola, Energy Symbol…) só na oferta ou só no produto → motivo, ou "".
+    São produtos diferentes, com preços diferentes: não há comparação possível."""
+    # Cada campo repete o nome da carta no máximo uma vez, então é lido em separado. Os
+    # outros não trazem o nome: "Nest Ball" em "… - Base - Nest Ball" seria o padrão.
+    said = {t for text in (listing.raw_name, listing.grade_label)
+            for t in pattern_tokens(text, product_name)}
+    said |= pattern_tokens(" | ".join(filter(None, (listing.variation, listing.set_hint, listing.description))))
+    if len(said) > 1:
+        said.discard("pattern")  # "pattern" num campo, o nome do padrão em outro
+    ref = pattern_tokens(product_name, product_name)
+    return ", ".join([f"{t} só na oferta" for t in sorted(said - ref)]
+                     + [f"{t} só na referência" for t in sorted(ref - said)])
+
+
 def _variant_issue(listing: ComcListing, card: TcgCard, sub_type: str) -> str:
     """Impressão da listagem ≠ impressão da referência usada → texto do motivo, ou ""."""
     said = variant_tokens(_signal(listing))
@@ -135,13 +150,15 @@ def _variant_issue(listing: ComcListing, card: TcgCard, sub_type: str) -> str:
         out.append("non-holo só na oferta")
     covered = variant_tokens(f"{card.product.name} {card.product.set_name}")
     out.extend(f"{t} só na oferta" for t in sorted((said & _PRODUCT_VARIANTS) - covered))
+    out.extend(filter(None, [pattern_issue(listing, card.product.name)]))
     return ", ".join(out)
 
 
 def _variation_issue(listing: ComcListing, card: TcgCard) -> str:
     """Versão especial da oferta (``listing.variation``) que o produto não nomeia, ou "".
-    1st/staff/prerelease… ficam fora: já são conferidas token a token (``variant_tokens``)."""
-    if variant_tokens(listing.variation):
+    1st/staff/prerelease… ficam fora: já são conferidas token a token (``variant_tokens``),
+    e o padrão especial também (``pattern_issue``)."""
+    if variant_tokens(listing.variation) or pattern_tokens(listing.variation):
         return ""
     said = set(normalize_name(listing.variation).split()) - _GENERIC_QUALIFIERS
     return listing.variation if said - set(normalize_name(card.product.name).split()) else ""

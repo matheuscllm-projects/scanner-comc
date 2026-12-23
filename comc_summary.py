@@ -85,6 +85,13 @@ def _section(title: str, rows: list[dict], trust: float,
     return lines
 
 
+def _unpriced_section(payload: dict, trust: float, extreme: int = EXTREME_DISCOUNT_PERCENT) -> list[str]:
+    """Ofertas em "conferir": sem preço de referência, com o motivo."""
+    rows = payload.get("unpriced_review") or []
+    return _section("## 🔎 Revisão sem referência — não são oportunidades aprovadas",
+                    rows, trust, extreme) if rows else []
+
+
 def _missing_pages_warning(payload: dict) -> str | None:
     """Modo ``--paginas-salvas``: carta sem página salva não foi avaliada, e isso não é "sem oferta"."""
     funnel = payload.get("funnel") or {}
@@ -241,7 +248,8 @@ def build_grading_markdown(payload: dict, group: int | None = None) -> str:
     header.extend(w for w in (_missing_pages_warning(payload), _top_n_warning(payload)) if w)
     header.append("")
     body = (_grading_section(GRADING_OK_TITLE, ok, trust)
-            + _grading_section(GRADING_REVIEW_TITLE, review, trust))
+            + _grading_section(GRADING_REVIEW_TITLE, review, trust)
+            + _unpriced_section(payload, trust))
     coverage = payload.get("coverage") or {}
     for cov_scope, info in coverage.items():
         missing = info.get("without_validated_path") or []
@@ -330,9 +338,7 @@ def build_markdown(payload: dict, group: int | None = None,
         header.append("")
         body = (_section(CLEAN_TITLE, ok, trust, extreme)
                 + _section(REVIEW_TITLE, review, trust, extreme))
-    unpriced = payload.get("unpriced_review") or []
-    if unpriced:
-        body += _section("## 🔎 Revisão sem referência — não são oportunidades aprovadas", unpriced, trust, extreme)
+    body += _unpriced_section(payload, trust, extreme)
     coverage = payload.get("coverage") or {}
     for scope, info in coverage.items():
         missing = info.get("without_validated_path") or []

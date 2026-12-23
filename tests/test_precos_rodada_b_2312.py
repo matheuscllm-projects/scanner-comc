@@ -38,7 +38,7 @@ URL = "https://www.pricecharting.com/game/pokemon-prismatic-evolutions/eevee-74"
     ("Pikachu (Friend Ball Pattern)", "friend ball"),
 ])
 def test_ball_pattern_is_a_variant(text, token):
-    assert token in pc.variant_tokens(text)
+    assert pc.pattern_tokens(text, "Eevee") == {token}
 
 
 @pytest.mark.parametrize("text", [
@@ -46,7 +46,8 @@ def test_ball_pattern_is_a_variant(text, token):
     "Master Ball Pokemon Scarlet  Violet - Temporal Forces - Base - Reverse Foil",
     "Master Ball Reverse Foil", "Electrode Ball Lightning Holo"])
 def test_plain_card_and_ball_trainers_have_no_ball_token(text):
-    assert not {t for t in pc.variant_tokens(text) if t.endswith("ball")}
+    name = next((n for n in ("Master Ball", "Poke Ball", "Poké Ball") if text.startswith(n)), "Eevee")
+    assert not pc.pattern_tokens(text, name)
 
 
 def _site(monkeypatch, *titles, slug="eevee-74"):
@@ -67,17 +68,14 @@ def _site(monkeypatch, *titles, slug="eevee-74"):
                                   "Eevee (Master Ball Foil)"])
 @pytest.mark.parametrize("extra", [frozenset(), frozenset({"reverse"})])
 def test_ball_pattern_never_uses_the_common_page(monkeypatch, name, extra):
-    """A variante vale tanto da oferta quanto só do nome do produto casado."""
     _site(monkeypatch, *["Eevee 074/131 PSA 10"] * 4, *["Eevee 074/131 LP"] * 4, *["Eevee 074/131"] * 4)
     grade = parse_grade("PSA", "10")
-    for variants in (extra, extra | pc.variant_tokens(name)):
-        for card in (name, "Eevee") if variants - {"reverse"} else (name,):
-            args = (card, "074/131", PRE)
-            assert pc.product_page_url(*args, variants=variants) is None
-            assert pc.graded_reference(*args, grade, variants=variants) is None
-            assert pc.raw_condition_reference(*args, variants=variants) is None
-            assert pc.raw_plausibility(*args, variants=variants) is None
-            assert pc.grading_snapshot(*args, (grade,), variants=variants) is None
+    args = (name, "074/131", PRE)
+    assert pc.product_page_url(*args, variants=extra) is None
+    assert pc.graded_reference(*args, grade, variants=extra) is None
+    assert pc.raw_condition_reference(*args, variants=extra) is None
+    assert pc.raw_plausibility(*args, variants=extra) is None
+    assert pc.grading_snapshot(*args, (grade,), variants=extra) is None
 
 
 def test_ball_pattern_never_uses_the_saved_common_page(monkeypatch, tmp_path):
@@ -200,5 +198,7 @@ def test_every_catalog_set_is_recognised_as_its_own(tmp_path):
             hint = _deslug(CATALOG[name]["slug"]) + suffix
             for ctx in (name, "Jungle"):
                 owner = idx.resolve_set(hint, normalize_set(ctx))
+                if owner:  # o dono certo é o próprio set, não o que o código escolheu
+                    assert owner == normalize_set(name), (name, hint, ctx, owner)
                 if owner or ctx == name:  # sem dono e fora da vitrine dele: sempre foi "outro set"
-                    assert sc._belongs(owner or ctx, hint), (name, hint, ctx)
+                    assert sc._belongs(name, hint), (name, hint, ctx)

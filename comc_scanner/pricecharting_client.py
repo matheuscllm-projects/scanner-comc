@@ -332,24 +332,39 @@ parse_graded_sales = parse_sales  # compatibilidade com o nome antigo
 
 # --- filtros de comparabilidade ------------------------------------------------
 
-# Padrão de bola ("Eevee (Master Ball Pattern)", COMC "Master Ball Mirror Foil"): outro
-# produto, com outro preço. "Master Ball"/"Poke Ball" também são cartas Trainer, então o
-# nome sozinho não basta: vale com pattern/mirror/foil, com holo/reverse DEPOIS do nome da
-# carta, ou sozinho entre parênteses/colchetes.
+# Padrão especial ("Eevee (Master Ball Pattern)", "(Energy Symbol Pattern)", COMC "Master Ball
+# Mirror Foil"): outro produto, com outro preço. O nome da bola basta, com ou sem "pattern";
+# "Master Ball"/"Nest Ball" também são cartas Trainer, então quem chama informa o nome da carta.
 _BALL_NAMES = {f"{b} ball": b for b in (
     "master", "ultra", "great", "friend", "love", "quick", "dusk", "heavy", "level", "lure",
     "moon", "fast", "premier", "luxury", "timer", "repeat", "nest", "net", "dive", "heal", "beast")}
 _BALL_NAMES["poke ball"] = r"pok(?:e\u0301?|é)"
-_BALL_VARIANTS = frozenset(_BALL_NAMES)
+_PATTERN_NAMES: dict[str, re.Pattern[str]] = {
+    **{token: re.compile(rf"\b{name}[\s-]*ball\b", re.I) for token, name in _BALL_NAMES.items()},
+    "energy symbol": re.compile(r"\benergy[\s-]+symbols?\b", re.I),
+    # "Team Rocket" sozinho é nome de set e de dono de carta: só vale com pattern/mirror.
+    "team rocket": re.compile(r"\brocket(?:'?s)?[\s-]+(?:pattern|mirror)\b", re.I),
+}
 
 
-def _ball_pattern(name: str) -> re.Pattern[str]:
-    ball = rf"\b{name}[\s-]*ball"
-    return re.compile(rf"{ball}[\s-]+(?:pattern|mirror|foil)\b|(?!^){ball}[\s-]+(?:reverse|holo(?:foil)?)\b"
-                      rf"|[(\[]\s*{ball}\s*[)\]]", re.I)
+def _own_balls(card_name) -> list[re.Pattern[str]]:
+    """Bolas que fazem parte do nome da carta (Trainer "Nest Ball"). Colada em pattern/mirror/foil
+    a bola é o padrão, não o nome."""
+    name = re.sub(r"\[.*?\]", " ", clean_card_name(card_name))
+    return [re.compile(rf"{rx.pattern}(?![\s-]+(?:pattern|mirror|foil)\b)", re.I)
+            for rx in _PATTERN_NAMES.values() if rx.search(name)]
 
 
-_ANY_BALL = re.compile(rf"\b(?:{'|'.join(_BALL_NAMES.values())})[\s-]*ball\b", re.I)
+def pattern_tokens(text: str, card_name="") -> frozenset[str]:
+    """Padrões especiais citados no texto ("master ball", "energy symbol"…), sem contar UMA vez a
+    bola que é o próprio nome da carta: em "Nest Ball 123/131 Poke Ball" só a Poke Ball é padrão.
+    "pattern" sem nome conhecido vira o token genérico "pattern"."""
+    text = text or ""
+    for rx in _own_balls(card_name):
+        text = rx.sub(" ", text, count=1)
+    found = frozenset(tok for tok, rx in _PATTERN_NAMES.items() if rx.search(text))
+    return found or frozenset({"pattern"} if re.search(r"\bpattern\b", text, re.I) else ())
+
 
 _VARIANT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("reverse", re.compile(r"\breverse\b", re.I)),
@@ -368,7 +383,6 @@ _VARIANT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("classic", re.compile(r"\b(?:classic\s+collection|celebrations|classic)\b", re.I)),
     ("jumbo", re.compile(r"\b(?:jumbo|oversized?)\b", re.I)),
     ("custom", re.compile(r"\b(?:custom|replica|proxy|reprints?|fake)\b", re.I)),
-    *((token, _ball_pattern(name)) for token, name in _BALL_NAMES.items()),
 )
 
 
@@ -378,8 +392,8 @@ def variant_tokens(text: str) -> frozenset[str]:
     ("non-shadowless" = unlimited, não conta), "staff", "prerelease" (pre-release),
     "cosmos", "error" (error/err/misprint), "signed" (signed/autograph), "promo",
     e os NÃO comparáveis "metal", "classic" (Classic Collection/Celebrations), "jumbo",
-    "custom" (custom/replica/proxy/reprint/fake), e o padrão de bola ("master ball",
-    "poke ball"…).
+    "custom" (custom/replica/proxy/reprint/fake). O padrão especial (bola, Energy
+    Symbol) fica em ``pattern_tokens``, que precisa do nome da carta.
     Uma venda só é comparável quando o conjunto do seu título é IGUAL ao da listagem:
     venda sem token só casa listagem sem token, e vice-versa."""
     text = text or ""
@@ -846,19 +860,16 @@ def _load_page(url: str, cache_dir: str | None, pages: SavedPages | None) -> str
     return body
 
 
-def _is_ball_variant(card_name, variants) -> bool:
-    """Carta com padrão de bola (na oferta ou no nome do produto): a página da carta comum
-    não serve, e a grafia da página própria não foi verificada → sem referência aqui."""
-    return bool(_BALL_VARIANTS & (frozenset(variants) | variant_tokens(card_name)))
+def has_pattern(card_name) -> bool:
+    """Produto com padrão especial no nome ("Eevee (Master Ball Pattern)"): a página da carta
+    comum não serve, e a grafia da página própria não foi verificada → sem referência aqui."""
+    return bool(pattern_tokens(card_name, card_name))
 
 
 def _card_sales(page: str, card_name) -> list[dict]:
-    """Vendas da página, sem as que citam uma bola que não é o nome da carta: "Eevee
-    074/131 Master Ball PSA 10" é o padrão, mesmo sem a palavra "pattern"."""
-    sales = parse_sales(page)
-    if _ANY_BALL.search(clean_card_name(card_name)):
-        return sales
-    return [s for s in sales if not _ANY_BALL.search(s["title"])]
+    """Vendas da página, sem as que citam um padrão além do nome da carta: "Eevee 074/131
+    Master Ball PSA 10" é o padrão, mesmo sem a palavra "pattern"."""
+    return [s for s in parse_sales(page) if not pattern_tokens(s["title"], card_name)]
 
 
 def _product_path(card_name, number, set_label, cache_dir: str | None = None,
@@ -866,7 +877,7 @@ def _product_path(card_name, number, set_label, cache_dir: str | None = None,
     """Busca (nome+número+set) → ``choose_path`` (match exato) → path ``/game/...`` ou
     None. Rede/bloqueio → ``PcError``. Reverse/1st/shadowless têm página PRÓPRIA no
     PriceCharting (as vendas ficam lá, não na da carta comum): ela tem preferência."""
-    if _is_ball_variant(card_name, variants):
+    if has_pattern(card_name):
         return None
     if pages is not None:
         return _saved_path(card_name, number, set_label, variants, pages)
@@ -967,7 +978,7 @@ def grading_snapshot(card_name, number, set_label, grades, cache_dir: str | None
     set_name = clean_set_name(set_label)
     base_name = clean_card_name(card_name)
     num = norm_number(number)
-    if _is_ball_variant(card_name, variants):
+    if has_pattern(card_name):
         path = None
     elif pages is None:
         body = fetch_page(search_url(card_name, number, set_label), cache_dir=cache_dir)

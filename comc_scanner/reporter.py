@@ -109,6 +109,8 @@ FUNNEL_LABELS = [
     ("skip_not_iconic", "Ignoradas: Pokémon fora da lista"),
     ("condition_review", "EX-NM separadas para revisão sem preço presumido"),
     ("match_failed", "Matches rejeitados (carta não identificada)"),
+    ("pattern_mismatch", "Sem preço: padrão especial (bola, Energy Symbol) só na oferta ou só na "
+                         "referência (conferir)"),
     ("skip_rarity", "Ignoradas: raridade (chase-only)"),
     ("slab_no_reference", "Slabs sem vendas comparáveis (mesma certificadora+nota+variante) "
                           "— sem referência"),

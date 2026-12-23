@@ -9,6 +9,13 @@
   "Master Ball" ou "Poke Ball" continua com a página dela.
 - Carta de um set que não foi carregado no run (Base Set 2 na vitrine de outro set) não recebe mais
   o preço de um set parecido, nem some: aparece em "conferir".
+- Padrão especial (bola, Energy Symbol, Team Rocket) só na oferta ou só no produto do TCGplayer
+  deixa a oferta em "conferir", sem preço, para carta solta e slab. Antes a carta comum podia sair
+  com o preço do padrão, e o padrão sumia por "margem baixa" contra o preço da comum.
+- A bola escrita sem a palavra "pattern" ("Eevee Master Ball") também conta como padrão.
+- Carta Trainer com nome de bola: a "Nest Ball" não aceita mais venda "Nest Ball Poke Ball", e a
+  "Master Ball" reverse voltou a usar as vendas da própria página.
+- O resumo do modo grading mostra as ofertas em "conferir", inclusive a do padrão especial.
 
 ## 0.7.0 — 2026-12-22 — slabs avaliados de novo, com páginas salvas à mão
 
