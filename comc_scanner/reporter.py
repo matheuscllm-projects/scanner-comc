@@ -38,7 +38,7 @@ from pathlib import Path
 
 from .config import Settings
 from .grading_mode import MARKET_OVER_MID_MAX, classify_grading_row, grading_row_notes, is_grading_row
-from .models import STATUS_BELOW_RULE, STATUS_OK, STATUS_REVIEW, Deal, stored_review
+from .models import STATUS_BELOW_RULE, STATUS_OK, STATUS_REVIEW, Deal, card_doubts, stored_review
 from .ranking import sort_rows
 
 log = logging.getLogger("comc_scanner.reporter")
@@ -210,7 +210,8 @@ def reference_doubts(row: dict) -> tuple[list[str], list[str]]:
 
 def classify_row(row: dict, trust: float = TRUST_CONFIDENCE,
                  extreme_pct: int = EXTREME_DISCOUNT_PERCENT) -> tuple[str, list[str]]:
-    """(status, motivos) de uma linha. OK só quando: confiança ≥ trust E a referência é
+    """(status, motivos) de uma linha: a única porta que separa limpa de "a conferir", na coleta, no relatório e no JSON
+    relido (a de graduação segue para `classify_grading_row`). OK só quando: confiança ≥ trust E a referência é
     (raw NM) preço 'market' real do TCGplayer, ou (slab/LP) mediana de ≥3 vendas
     comparáveis cuja coluna informativa (se houver) não destoa >30%.
 
@@ -235,6 +236,8 @@ def classify_row(row: dict, trust: float = TRUST_CONFIDENCE,
     ABAIXO_DA_REGUA: `liquidez-não-verificada` sozinha (a comparação com vendas não rodou ou achou menos de 3).
     Baixa liquidez (≥3 vendas só em 365 dias) NÃO entra aqui — é nota (`row_notes`).
     """
+    if is_grading_row(row):
+        return classify_grading_row(row, trust=trust)
     if stored := stored_review(row):
         return STATUS_REVIEW, stored
     reasons: list[str] = []
@@ -272,9 +275,7 @@ def classify_row(row: dict, trust: float = TRUST_CONFIDENCE,
         reasons.append("ref~proxy")
     elif source == _LEGACY_COLUMN_SOURCE:
         reasons.append("ref=coluna(antigo)")
-    if row.get("card_variation"):
-        reasons.append(f"versão-especial({row['card_variation']})")
-    reasons.extend(filter(None, str(row.get("version_doubts") or "").split(" · ")))
+    reasons.extend(card_doubts(row))
     if source == "tcgplayer" and row.get("ref_variant_issue"):
         reasons.append(f"impressão≠ref({row['ref_variant_issue']})")
     raw_med = _float_or_none(row.get("raw_sales_median"))
@@ -432,7 +433,7 @@ def grading_table_header_lines() -> list[str]:
 
 
 def _grading_status_cell(row: dict, trust: float = TRUST_CONFIDENCE) -> str:
-    status, reasons = classify_grading_row(row, trust=trust)
+    status, reasons = classify_row(row, trust=trust)
     return " · ".join([status, *reasons, *grading_row_notes(row)])
 
 
@@ -475,7 +476,7 @@ BELOW_RULE_TITLE = "Só abaixo da régua (carta e preços certos; fora do rankin
 def review_intro(rows: list[dict], trust: float = TRUST_CONFIDENCE,
                  extreme_pct: int = EXTREME_DISCOUNT_PERCENT) -> str:
     """Topo da lista "A conferir": quantas linhas por motivo. Com mais de um motivo, a linha conta só no primeiro."""
-    first = Counter((classify_grading_row(r, trust=trust) if is_grading_row(r) else classify_row(r, trust, extreme_pct))[1][0]
+    first = Counter(classify_row(r, trust, extreme_pct)[1][0]
                     .split("(")[0] for r in rows)
     return ("> Sem margem nem ROI: confira a carta e o preço nos dois links. Motivo na coluna Status.\n"
             "> Por motivo (o primeiro de cada linha): " + " · ".join(f"{reason}: {n}" for reason, n in first.most_common()))
@@ -492,7 +493,7 @@ def render_markdown(deals: list[Deal], label: str, top_n: int,
 
     by_status: dict[str, list[dict]] = {STATUS_OK: [], STATUS_BELOW_RULE: [], STATUS_REVIEW: []}
     for r in all_rows:
-        by_status[(classify_grading_row(r, trust=trust) if grading else classify_row(r, trust, extreme_pct))[0]].append(r)
+        by_status[classify_row(r, trust, extreme_pct)[0]].append(r)
     review = by_status[STATUS_REVIEW]
     rows = sort_rows(by_status[STATUS_OK])[:top_n or None]
     title = (f"### COMC grading — {label} — {len(rows)} candidatas (pontos → retorno esperado → spread da nota máxima)"

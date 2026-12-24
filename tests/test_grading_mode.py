@@ -226,7 +226,7 @@ def test_plan_and_cost_helpers():
 
 def _row(case=None, **over):
     case = case or gm.build_case(PSA, _snap(), 3.88, 3.0, 59.0, pokemon_rank=8, copies=16)
-    row = {"confidence": 0.95, "price_field": "market", "pokemon": "Charmander",
+    row = {"version_doubts": "", "confidence": 0.95, "price_field": "market", "pokemon": "Charmander",
            "pokemon_rank": 8, "card_number": "Charmander 9/108", "set": "XY - Evolutions",
            "listing_type": "Raw NM", "sub_type": "Reverse Holofoil", "comc_price": 3.88,
            "comc_url": "https://www.comc.com/Cards/Pokemon/x/1",
@@ -240,7 +240,7 @@ def test_clean_row_is_ok():
 
 
 @pytest.mark.parametrize("over, reason", [
-    ({"confidence": 0.85}, "confiança<0.90"),
+    ({"version_doubts": "", "confidence": 0.85}, "confiança<0.90"),
     ({"price_field": "mid"}, "cru:mid"),
     ({"grading_top_n_sales": 2}, "vendas<3(n=2)"),
     ({"grading_pop_issue": "censo n/d"}, "censo: censo n/d"),

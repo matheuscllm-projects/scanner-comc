@@ -25,7 +25,7 @@ def _row(*, name="Pikachu", number="173/165", comc=10.0, ref=20.0, confidence=0.
         "card_number": f"{name} {number}", "set": "151", "rarity": "Illustration Rare",
         "listing_type": listing_type, "condition": "NM", "sub_type": "Holofoil",
         "price_field": price_field, "ref_source": ref_source, "era": "recent",
-        "confidence": confidence, "match_reason": "set+number", "status": "",
+        "version_doubts": "", "confidence": confidence, "match_reason": "set+number", "status": "",
         "review_reasons": "", "quantity": 1, "comc_url": comc_url, "tcg_url": tcg_url,
         "ref_url": ref_url or tcg_url, **extra,
     }

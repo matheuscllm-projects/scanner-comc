@@ -18,6 +18,10 @@
 - **Liquidez não verificada:** carta solta sem comparação com pelo menos 3 vendas reais sai como `ABAIXO_DA_REGUA`, com a margem à
   vista, fora do ranking e dos totais. Antes era só nota.
 - **Duas leituras da mesma oferta:** a leitura com dúvida vence a limpa, e a oferta aparece uma vez só.
+- **Uma porta só:** `classify_row` decide limpa ou a conferir em carta solta, LP, slab, graduação e JSON relido.
+- **Arquivo antigo:** linha de JSON gravado antes desta regra (sem o campo `version_doubts`) sai a conferir, com o motivo
+  "gravada antes da regra: refazer o scan".
+- **TCGdex:** acabamento listado sem preço no dia conta como possível.
 - **Vendas** Confetti, Galaxy Holo, Gold Border, Altered, Off Center, Holo Bleed, Build A Bear, McDonald's e GameStop saem da mediana.
 
 ## Sem versão — 2026-12-24 — um leitor só para a versão da carta

@@ -31,7 +31,7 @@ from pathlib import Path
 from comc_scanner import groups
 from comc_scanner.models import STATUS_BELOW_RULE, STATUS_OK, STATUS_REVIEW, without_calc
 from comc_scanner.ranking import sort_rows
-from comc_scanner.grading_mode import classify_grading_row, plan_for
+from comc_scanner.grading_mode import plan_for
 from comc_scanner.reporter import (BELOW_RULE_TITLE, EXTREME_DISCOUNT_PERCENT, TRUST_CONFIDENCE, classify_row,
                                    funnel_lines, render_grading_table, render_rows_table, review_intro)
 
@@ -198,9 +198,8 @@ def is_grading_payload(payload: dict) -> bool:
 
 def split_grading_buckets(payload: dict) -> tuple[list[dict], list[dict], list[dict], int]:
     """(ok, só abaixo da régua, a conferir, n_low_confidence) do modo grading, pela mesma regra do scan
-    (`classify_grading_row` com o `trust_confidence` do run). Nada é dropado."""
-    trust = _trust(payload)
-    return _split(payload, lambda row: classify_grading_row(row, trust=trust))
+    (`classify_row`, que reconhece a linha de graduação). Nada é dropado."""
+    return split_buckets(payload)
 
 
 def _grading_section(title: str, rows: list[dict], trust: float) -> list[str]:

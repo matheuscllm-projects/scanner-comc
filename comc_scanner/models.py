@@ -19,9 +19,22 @@ def without_calc(row: dict) -> dict:
     return {k: None if k in CALC_FIELDS else v for k, v in row.items()}
 
 
+OLD_ROW = "gravada antes da regra: refazer o scan"
+
+
 def stored_review(row: dict) -> list[str]:
-    """Motivos já gravados na linha em revisão. Sem a margem, recalcular perderia o "desconto-extremo" e a daria por OK."""
-    return str(row.get("review_reasons") or "motivo não gravado").split(" · ") if row.get("status") == STATUS_REVIEW else []
+    """Motivos já gravados na linha em revisão. Sem a margem, recalcular perderia o "desconto-extremo" e a daria por OK.
+    Linha de arquivo anterior a 24/12/2026 não traz `version_doubts`: ninguém conferiu a versão, então não vale como limpa."""
+    if row.get("status") == STATUS_REVIEW:
+        return str(row.get("review_reasons") or "motivo não gravado").split(" · ")
+    return [] if "version_doubts" in row or row.get("unpriced_reason") else [OLD_ROW]
+
+
+def card_doubts(row: dict) -> list[str]:
+    """Dúvida de carta, versão ou acabamento: a mesma para carta solta, LP, slab e graduação."""
+    named = [f"versão-especial({row['card_variation']})"] if row.get("card_variation") else []
+    return named + [d for d in str(row.get("version_doubts") or "").split(" · ") if d]
+
 
 # Chave da nota (como gravada em ComcListing.grade) → rótulo de entrega.
 _GRADE_QUALIFIER_LABELS = (

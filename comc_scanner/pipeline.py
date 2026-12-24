@@ -32,7 +32,7 @@ from .comc_scraper import ComcAccessError, ComcBlockedError, ComcScraper, _deslu
 from .config import Settings
 from .groups import is_scannable
 from .grading import Grade
-from .grading_mode import build_case, classify_grading_row, effective_cost, plan_for
+from .grading_mode import build_case, effective_cost, plan_for
 from .iconic import match_iconic
 from .languages import detect_language, language_label
 from .margin import gross_margin
@@ -664,7 +664,7 @@ class Scanner:
         deal.grading = case
         deal.ref_url = snap.url
         self._check_sales_page(deal)
-        status, reasons = classify_grading_row(deal.as_row(), trust=s.trust_confidence)
+        status, reasons = classify_row(deal.as_row(), trust=s.trust_confidence)
         return self._settle(deal, status, reasons, st)
 
     def _settle(self, deal: Deal, status: str, reasons: list[str], st: FunnelStats) -> Deal:

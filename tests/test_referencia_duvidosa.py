@@ -17,7 +17,7 @@ from comc_scanner.tcg_index import TcgIndex
 
 
 def _row(**over):
-    row = {"confidence": 0.95, "ref_source": "tcgplayer", "price_field": "market", "listing_type": "Raw NM",
+    row = {"version_doubts": "", "confidence": 0.95, "ref_source": "tcgplayer", "price_field": "market", "listing_type": "Raw NM",
            "condition": "NM", "tcg_reference": 100.0, "comc_price": 70.0, "margin_pct": 30.0,
            "tcg_low": 80.0, "tcg_mid": 105.0, "era": "recent"}
     return {**row, **over}
@@ -68,7 +68,7 @@ def test_slab_and_fallback_price_have_no_such_signal():
 
 
 def test_grading_raw_value_uses_the_mid_signal():
-    row = {"confidence": 0.95, "price_field": "market", "tcg_reference": 100.0, "tcg_mid": 50.0,
+    row = {"version_doubts": "", "confidence": 0.95, "price_field": "market", "tcg_reference": 100.0, "tcg_mid": 50.0,
            "grading_top_n_sales": 5, "grading_ev": 10.0, "grading_ev_roi_pct": 20.0}
     assert classify_grading_row(row) == ("MATCH_REVIEW", ["cru:market÷médio(50.00)"])
     assert classify_grading_row({**row, "tcg_mid": 95.0})[0] == "OK"

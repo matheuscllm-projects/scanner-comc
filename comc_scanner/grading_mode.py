@@ -343,7 +343,7 @@ def classify_grading_row(row: dict, trust: float = 0.90) -> tuple[str, list[str]
                                 dúvida: a linha sai ABAIXO_DA_REGUA, com a conta à vista;
     - `retorno-extremo(≥N%)`  — retorno esperado ≥ ``EXTREME_EV_ROI_PERCENT``: bom
                                 demais, conferir as vendas da nota máxima (nunca descartar)."""
-    from .models import STATUS_BELOW_RULE, STATUS_OK, STATUS_REVIEW, stored_review  # import tardio (evita ciclo)
+    from .models import STATUS_BELOW_RULE, STATUS_OK, STATUS_REVIEW, card_doubts, stored_review  # import tardio (evita ciclo)
 
     if stored := stored_review(row):
         return STATUS_REVIEW, stored
@@ -357,9 +357,7 @@ def classify_grading_row(row: dict, trust: float = 0.90) -> tuple[str, list[str]
     mid, raw = _num(row, "tcg_mid"), _num(row, "tcg_reference")
     if field == "market" and mid and raw and raw > mid * MARKET_OVER_MID_MAX:
         reasons.append(f"cru:market÷médio({mid:.2f})")
-    if row.get("card_variation"):
-        reasons.append(f"versão-especial({row['card_variation']})")
-    reasons.extend(filter(None, str(row.get("version_doubts") or "").split(" · ")))
+    reasons.extend(card_doubts(row))
     if row.get("ref_variant_issue"):
         reasons.append(f"cru:impressão≠ref({row['ref_variant_issue']})")
     n = _num(row, "grading_top_n_sales")

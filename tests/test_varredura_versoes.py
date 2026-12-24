@@ -214,10 +214,29 @@ def test_motivo_da_duvida_em_cada_fonte(scan, source, term, subs, reason):
 
 
 def test_acabamento_sem_preco_no_dia_tambem_conta(scan):
-    index = _index(["Eevee"], ("Normal", "Holofoil"))
-    index.cards_by_product[0].subtypes["Holofoil"].market = None
-    deal = scan(index, next(iter(_offers(("Secret",), NM, False))), NM)
-    assert deal.review_reasons == ("sem rótulo, mais de um acabamento possível",)
+    """O índice nasce da resposta da fonte, pelo construtor de verdade: TCGCSV com a linha sem preço, TCGdex com o acabamento nulo."""
+    L = lambda: next(iter(_offers(("Secret",), NM, False)))
+    empty = {"productId": 0, "subTypeName": "Holofoil", **dict.fromkeys(("lowPrice", "midPrice", "highPrice", "marketPrice", "directLowPrice"))}
+    index = TcgIndex()
+    index.add_group(1, PRE, "X", [_prod(0, "Eevee", "074/131")], [_price(0, "Normal", 100.0), empty])
+    assert scan(index, L(), NM).review_reasons == ("sem rótulo, mais de um acabamento possível",)
+    for blank in (None, {"productId": 7, "marketPrice": None}, {"marketPrice": None}):
+        product, prices = tcgdex_client._adapt_card({"name": "Eevee", "localId": "074", "rarity": "Rare", "pricing": {"tcgplayer": {
+            "unit": "USD", "updated": "2026-12-24", "normal": {"productId": 7, "marketPrice": 100.0}, "holofoil": blank}}})
+        index = TcgIndex()
+        index.add_group(1, PRE, "X", [product], prices)
+        assert scan(index, L(), NM).review_reasons == ("sem rótulo, mais de um acabamento possível",)
+
+
+@pytest.mark.parametrize("source", [NM, LP, SLAB])
+@pytest.mark.parametrize("label", ["Cosmos Holo", "Stamped Holo", "Holo Staff", "Master Ball Foil", "Prize Pack Holo"])
+def test_holo_no_rotulo_nao_esconde_a_versao(scan, source, label):
+    """O "Holo" casa com a carta comum e a versão ao lado não: em cada campo da oferta e em cada fonte, vai a conferir."""
+    terms = tuple(t for t in SAYS if re.search(rf"\b{t}\b", label))
+    assert len(terms) >= 2
+    for L in (o for t in (terms, terms[::-1]) for o in _offers(t, source, True)):
+        deal = scan(_index(["Eevee"], ("Holofoil",)), L, source, label)
+        assert deal is None or deal.status == "MATCH_REVIEW", (L.raw_name, L.set_hint, L.description)
 
 
 def _priced(prices, name="Eevee"):
@@ -289,6 +308,27 @@ def test_linha_gravada_em_revisao_sem_motivo_nao_volta_a_ok():
     from comc_summary import split_buckets
     ok, _, review, _ = split_buckets({"deals": [{"status": "MATCH_REVIEW", "confidence": 1, "margin_pct": 50.0}]})
     assert ok == [] and review[0]["review_reasons"] == "motivo não gravado"
+
+
+def test_arquivo_gravado_antes_da_regra_nao_volta_limpo(scan):
+    """JSON velho com a linha "OK", de arbitragem ou de graduação: sem `version_doubts`, ninguém conferiu a versão."""
+    from comc_summary import build_markdown, split_buckets, split_grading_buckets
+    row = scan(_index(["Eevee"], ("Holofoil",)), next(iter(_offers(("Secret",), NM, False))), NM).as_row()
+    assert len(split_buckets({"deals": [row]})[0]) == 1
+    old = {k: v for k, v in row.items() if k != "version_doubts"}
+    for payload, split in (({"deals": [old]}, split_buckets), ({"mode": "grading", "deals": [{**old, "mode": "grading"}]}, split_grading_buckets)):
+        ok, below, review, _ = split(payload)
+        assert ok == below == [] and review[0]["review_reasons"] == "gravada antes da regra: refazer o scan" and review[0]["margin_pct"] is None
+        assert "gravada antes da regra: refazer o scan: 1" in build_markdown(payload)
+
+
+@pytest.mark.parametrize("extra", [{}, {"listing_type": "PSA 10", "ref_source": "pricecharting-sales", "ref_n_sales": 5},
+                                   {"listing_type": "Raw LP", "ref_source": "pricecharting-sales-lp", "ref_n_sales": 5}, {"mode": "grading"}])
+@pytest.mark.parametrize("doubt", [{"version_doubts": "Mirror não diz qual é a versão"}, {"card_variation": "staff só na oferta"}, {"confidence": 0.5}])
+def test_uma_porta_so_para_carta_solta_slab_lp_e_graduacao(extra, doubt):
+    from comc_scanner.reporter import classify_row
+    row = {"confidence": 1.0, "price_field": "market", "tcg_reference": 100.0, "version_doubts": "", **extra}
+    assert classify_row(row)[0] == "OK" and classify_row({**row, **doubt})[0] == "MATCH_REVIEW"
 
 
 # --- liquidez não verificada --------------------------------------------------------------------------

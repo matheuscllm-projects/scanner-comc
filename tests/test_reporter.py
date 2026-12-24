@@ -112,11 +112,11 @@ def test_legacy_json_sources_are_flagged_and_labelled():
 
 
 def test_classify_row_is_the_single_source_of_truth():
-    assert classify_row({"confidence": 0.95, "price_field": "market"}) == ("OK", [])
-    assert classify_row({"confidence": 0.8, "price_field": "mid"})[1] == ["confiança<0.90", "preço:mid"]
-    assert classify_row({"confidence": 0.95, "price_field": "market", "ref_source": "tcgplayer",
+    assert classify_row({"version_doubts": "", "confidence": 0.95, "price_field": "market"}) == ("OK", [])
+    assert classify_row({"version_doubts": "", "confidence": 0.8, "price_field": "mid"})[1] == ["confiança<0.90", "preço:mid"]
+    assert classify_row({"version_doubts": "", "confidence": 0.95, "price_field": "market", "ref_source": "tcgplayer",
                          "listing_type": "PSA 10"})[1] == ["slab×ref-raw"]
-    sales = {"confidence": 0.95, "price_field": SALES_PSA10, "ref_source": "pricecharting-sales",
+    sales = {"version_doubts": "", "confidence": 0.95, "price_field": SALES_PSA10, "ref_source": "pricecharting-sales",
              "listing_type": "PSA 10", "tcg_reference": 100.0}
     assert classify_row({**sales, "ref_n_sales": 3}) == ("OK", [])
     assert classify_row({**sales, "ref_n_sales": 2}) == ("MATCH_REVIEW", ["vendas<3(n=2)"])
@@ -133,7 +133,7 @@ def test_classify_row_is_the_single_source_of_truth():
 def test_classify_row_column_sanity_against_sales_median():
     """Coluna exata informativa >30% longe da mediana de vendas → revisar; dentro → OK;
     ausente → nada a checar."""
-    base = {"confidence": 0.95, "price_field": SALES_PSA10, "ref_source": "pricecharting-sales",
+    base = {"version_doubts": "", "confidence": 0.95, "price_field": SALES_PSA10, "ref_source": "pricecharting-sales",
             "listing_type": "PSA 10", "tcg_reference": 60.0, "ref_n_sales": 5}
     assert classify_row({**base, "ref_column_price": 99.99}) == \
         ("MATCH_REVIEW", ["coluna÷vendas(99.99)"])
@@ -144,15 +144,15 @@ def test_classify_row_column_sanity_against_sales_median():
 
 
 def test_classify_row_legacy_sources():
-    assert classify_row({"confidence": 0.95, "price_field": "PSA 10", "ref_source": "pricecharting",
+    assert classify_row({"version_doubts": "", "confidence": 0.95, "price_field": "PSA 10", "ref_source": "pricecharting",
                          "ref_n_sales": 0, "tcg_reference": 99.99}) == \
         ("MATCH_REVIEW", ["ref=coluna(antigo)"])
-    assert classify_row({"confidence": 0.95, "price_field": "GRADE 9.5",
+    assert classify_row({"version_doubts": "", "confidence": 0.95, "price_field": "GRADE 9.5",
                          "ref_source": "pricecharting-proxy"}) == ("MATCH_REVIEW", ["ref~proxy"])
 
 
 def test_low_liquidity_is_a_note_not_a_status_change():
-    row = {"confidence": 0.95, "price_field": "vendas PSA 9 (n=4, 2025-10..2026-08)",
+    row = {"version_doubts": "", "confidence": 0.95, "price_field": "vendas PSA 9 (n=4, 2025-10..2026-08)",
            "ref_source": "pricecharting-sales", "listing_type": "PSA 9", "tcg_reference": 100.0,
            "ref_n_sales": 4, "ref_liquidity": "low", "ref_window_days": 365}
     assert classify_row(row) == ("OK", [])
@@ -160,7 +160,7 @@ def test_low_liquidity_is_a_note_not_a_status_change():
     assert _status_cell(row) == "OK · baixa-liquidez(365d)"
     for liq in ("ok", "thin", "", None):
         assert row_notes({**row, "ref_liquidity": liq}) == []
-    both = {**row, "confidence": 0.5}
+    both = {**row, "version_doubts": "", "confidence": 0.5}
     assert _status_cell(both) == "MATCH_REVIEW · confiança<0.90 · baixa-liquidez(365d)"
 
 
@@ -200,7 +200,7 @@ def test_legacy_row_with_profit_abs_only_renders_spread_column():
     row = {"margin_pct": 30.74, "roi_pct": 44.39, "comc_price": 69.25, "tcg_reference": 99.99,
            "profit_abs": 30.74, "pokemon": "Luxray", "card_number": "Luxray ex 195/167",
            "set": "SV06", "listing_type": "CGC 10 Pristine", "price_field": "CGC 10 PRISTINE",
-           "ref_source": "pricecharting", "confidence": 0.95, "ref_n_sales": 0,
+           "ref_source": "pricecharting", "version_doubts": "", "confidence": 0.95, "ref_n_sales": 0,
            "comc_url": "https://www.comc.com/x", "ref_url": "https://www.pricecharting.com/y"}
     line = render_rows_table([row]).splitlines()[2]
     assert line.startswith("| 1 | — | — | 69.25 | [99.99](https://www.pricecharting.com/y) | — | Luxray |")
