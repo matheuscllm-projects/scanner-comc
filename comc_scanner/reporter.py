@@ -500,7 +500,7 @@ class Reporter:
             writer.writeheader()
             for row in rows:   # apelido que começa como fórmula ganha apóstrofo: o Excel o lê como texto
                 seller = str(row.get("seller") or "")
-                writer.writerow({**row, "seller": "'" + seller} if seller.startswith(("=", "+", "-", "@")) else row)
+                writer.writerow({**row, "seller": "'" + seller} if seller.startswith(("=", "+", "-", "@", "\t", "\r")) else row)
 
     @staticmethod
     def _write_json(payload: dict, path: Path) -> None:

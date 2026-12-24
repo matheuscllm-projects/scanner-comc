@@ -253,5 +253,6 @@ def test_funnel_labels_new_keys_order_and_wording():
 
 def test_seller_name_never_becomes_a_formula_in_the_csv(tmp_path):
     path = tmp_path / "x.csv"
-    reporter_mod.Reporter._write_csv([{"seller": "=1+1", "margin_pct": -5}, {"seller": "loja", "margin_pct": 5}], path)
-    assert path.read_text(encoding="utf-8").splitlines() == ["seller,margin_pct", "'=1+1,-5", "loja,5"]
+    reporter_mod.Reporter._write_csv([{"seller": "=1+1", "margin_pct": -5}, {"seller": "\t=1", "margin_pct": 1},
+                                      {"seller": "loja", "margin_pct": 5}], path)
+    assert path.read_text(encoding="utf-8").splitlines() == ["seller,margin_pct", "'=1+1,-5", "'\t=1,1", "loja,5"]
