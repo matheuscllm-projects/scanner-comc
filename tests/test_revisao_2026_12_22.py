@@ -160,7 +160,7 @@ def test_jumbo_listing_priced_as_normal_card_goes_to_review():
         d = _process(idx, _listing("Charizard", "11", 40.0, hint), "evolutions")
         assert d.status == "MATCH_REVIEW", hint
     d = _process(idx, _listing("Charizard", "11", 40.0, "Pokemon XY - Evolutions - Base"), "evolutions")
-    assert d.status == "OK"
+    assert d.status != "MATCH_REVIEW"
 
 
 def test_1st_edition_hint_uses_the_1st_edition_price_of_any_finish():

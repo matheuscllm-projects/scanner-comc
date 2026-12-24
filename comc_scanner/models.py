@@ -21,7 +21,7 @@ def without_calc(row: dict) -> dict:
 
 def stored_review(row: dict) -> list[str]:
     """Motivos já gravados na linha em revisão. Sem a margem, recalcular perderia o "desconto-extremo" e a daria por OK."""
-    return str(row.get("review_reasons") or "").split(" · ") if row.get("status") == STATUS_REVIEW and row.get("review_reasons") else []
+    return str(row.get("review_reasons") or "motivo não gravado").split(" · ") if row.get("status") == STATUS_REVIEW else []
 
 # Chave da nota (como gravada em ComcListing.grade) → rótulo de entrega.
 _GRADE_QUALIFIER_LABELS = (
@@ -133,6 +133,9 @@ class Deal:
     ref_variant_issue: str = ""
     # Versão especial da oferta que a referência (raw OU slab) não nomeia → MATCH_REVIEW.
     card_variation: str = ""
+    # Mirror, promo, acabamento sem preço próprio ou mais de um possível, versão mais cara → MATCH_REVIEW em qualquer fonte.
+    version_doubts: tuple[str, ...] = ()
+    finishes: tuple[str, ...] = ()   # acabamentos que o catálogo lista para a carta, com ou sem preço no dia
     status: str = STATUS_OK       # OK | MATCH_REVIEW (match/preço não confiável o bastante)
     review_reasons: tuple[str, ...] = ()
     # Modo grading (2026-11-16): a conta de graduar esta listagem
@@ -189,6 +192,7 @@ class Deal:
             "tcg_mid": self.price.mid if self.ref_source == "tcgplayer" else None,
             "ref_variant_issue": self.ref_variant_issue,
             "card_variation": self.card_variation,
+            "version_doubts": " · ".join(self.version_doubts),
             "era": self.era,
             "confidence": round(self.match_confidence, 2),
             "match_reason": self.match_reason,

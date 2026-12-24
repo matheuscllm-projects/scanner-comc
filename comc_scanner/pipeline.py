@@ -36,7 +36,7 @@ from .grading_mode import build_case, classify_grading_row, effective_cost, plan
 from .iconic import match_iconic
 from .languages import detect_language, language_label
 from .margin import gross_margin
-from .matcher import match, pattern_issue, sales_page_issue
+from .matcher import match, pattern_issue, sales_finish_doubt, sales_page_issue
 from .models import STATUS_BELOW_RULE, STATUS_OK, STATUS_REVIEW, Deal
 from .normalize import normalize_set, set_aliases
 from .pricecharting_client import (PcError, PcPageNotSaved, graded_reference, grading_snapshot, has_pattern, page_words,
@@ -75,26 +75,27 @@ class BestDeals:
 
     @staticmethod
     def _key(deal: Deal) -> tuple:
-        """Chave única: produto TCG + tipo (raw/nota) + listagem COMC (spec §12)."""
-        ident = deal.listing.item_id or deal.listing.url or \
-            f"{deal.listing.raw_name}:{round(deal.listing.price, 2)}"
-        return (deal.product.product_id, deal.listing_type, ident)
+        """Chave única: a listagem da COMC (spec §12), mesmo que a segunda leitura case com outra carta."""
+        ident = deal.listing.item_id or deal.listing.url
+        return (ident,) if ident else (
+            deal.product.product_id, deal.listing_type, f"{deal.listing.raw_name}:{round(deal.listing.price, 2)}")
 
     def add(self, deal: Deal, gate: float, threshold: float) -> bool:
         """True = listagem NOVA; False = duplicata (mesma listagem vista de novo, ex.
         paginação com empate de preço) — o chamador conta em `dedup_dropped` para o
-        funil bater com a tabela."""
-        if deal.margin < threshold:
-            return False
-        bucket = self.best if deal.match_confidence >= gate else self.low
+        funil bater com a tabela. Das duas leituras fica a que tem dúvida; entre iguais, a de maior margem."""
+        def rank(d: Deal) -> tuple[bool, bool, float]:
+            return d.match_confidence < gate, d.status == STATUS_REVIEW, d.margin
+
         key = self._key(deal)
-        cur = bucket.get(key)
-        if cur is None:
-            bucket[key] = deal
-            return True
-        if deal.margin > cur.margin:
-            bucket[key] = deal
-        return False
+        cur = self.best.get(key) or self.low.get(key)
+        if cur is None and deal.margin < threshold:
+            return False
+        if cur is None or rank(deal) > rank(cur):
+            self.best.pop(key, None)
+            self.low.pop(key, None)
+            (self.low if deal.match_confidence < gate else self.best)[key] = deal
+        return cur is None
 
     def qualifying(self) -> list[Deal]:
         """As OK na ordem do ranking; depois as outras (abaixo da régua e "a conferir"), na ordem da coleta."""
@@ -552,6 +553,7 @@ class Scanner:
         """Preço de vendas: a página que o deu (``ref_url``) tem de ser a da impressão ofertada."""
         issue = sales_page_issue(deal.listing, deal.product, deal.ref_url)
         deal.card_variation = ", ".join(filter(None, [deal.card_variation, issue]))
+        deal.version_doubts = tuple(dict.fromkeys((*deal.version_doubts, *sales_finish_doubt(deal.listing, deal.finishes))))
 
     def _slab_reference(self, deal: Deal) -> str:
         """Referência do slab = mediana de vendas concluídas da MESMA carta, variante,
@@ -624,7 +626,7 @@ class Scanner:
         (`grading_no_top_reference`) e nota máxima que não paga o custo total
         (`grading_top_below_cost`). As três primeiras vão para "conferir", sem preço, e o
         padrão especial também, antes de consultar a fonte. O que sobra entra na tabela com status OK ou
-        MATCH_REVIEW — nada é aprovado para compra; a decisão é do operador."""
+        ABAIXO_DA_REGUA, ou vai a conferir (MATCH_REVIEW) — nada é aprovado para compra; a decisão é do operador."""
         s = self.settings
         if has_pattern(deal.product.name):
             st.bump("grading_no_page")
@@ -682,7 +684,7 @@ class Scanner:
                         stats: FunnelStats | None = None, era: str = "",
                         other_set: bool = False) -> Deal | None:
         """Funil completo de UMA listagem (spec §2-§7). Retorna o Deal aprovado
-        (status OK ou MATCH_REVIEW) ou None; cada saída é contada em `stats`.
+        (OK, ABAIXO_DA_REGUA ou MATCH_REVIEW) ou None; cada saída é contada em `stats`.
         ``other_set``: a carta é de um set sem preço carregado neste run → conferir."""
         s = self.settings
         st = stats if stats is not None else self.stats
@@ -844,6 +846,8 @@ class Scanner:
                     self._raw_plausibility(deal, st)
                 else:
                     deal.raw_check = "error" if link_failed else "missing"
+            else:
+                deal.raw_check = "off"
         status, reasons = classify_row(deal.as_row(), trust=s.trust_confidence,
                                        extreme_pct=s.extreme_discount_percent)
         return self._settle(deal, status, reasons, st)

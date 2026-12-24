@@ -118,7 +118,7 @@ def test_delivery_says_how_many_rows_were_not_checked():
 
 
 def test_scan_status_and_delivery_agree_on_era(monkeypatch, tmp_path):
-    for era, status in (("recent", "MATCH_REVIEW"), ("vintage", "OK")):
+    for era, status in (("recent", "MATCH_REVIEW"), ("vintage", "ABAIXO_DA_REGUA")):
         deal = _deal(monkeypatch, tmp_path, lambda *a, **k: None, era=era, low=20.0)
         assert deal.status == status == classify_row(deal.as_row())[0]
         assert deal.as_row()["tcg_low"] == 20.0 and deal.as_row()["tcg_mid"] == 105.0

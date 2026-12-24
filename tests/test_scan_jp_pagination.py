@@ -65,7 +65,7 @@ def _scanner(tmp_path, monkeypatch, **over):
     return pl.Scanner(s)
 
 
-def test_japanese_first_pages_do_not_stop_the_english_search(tmp_path, monkeypatch):
+def test_japanese_first_pages_do_not_stop_the_english_search(tmp_path, monkeypatch, checked_by_sales):
     sc = _scanner(tmp_path, monkeypatch)
     best = sc.run_scan("recent", "t")
     assert FakeScraper.pages_served == [1, 2]

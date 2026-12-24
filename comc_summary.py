@@ -73,13 +73,12 @@ def _split(payload: dict, classify) -> tuple[list[dict], list[dict], list[dict],
     return sort_rows(ok), below, review, len(low_conf)
 
 
-def split_buckets(payload: dict) -> tuple[list[dict], list[dict], int]:
-    """(ok, a conferir, n_low_confidence): OK = status OK pela mesma regra do reporter (com o
+def split_buckets(payload: dict) -> tuple[list[dict], list[dict], list[dict], int]:
+    """(ok, só abaixo da régua, a conferir, n_low_confidence): OK = status OK pela mesma regra do reporter (com o
     `trust_confidence` do run), na ordem do ranking; todo o resto (MATCH_REVIEW + balde low_confidence)
     vai para "A conferir", sem margem e na ordem do arquivo — nunca é dropado."""
     trust, extreme = _trust(payload), _extreme(payload)
-    ok, _below, review, n_low = _split(payload, lambda row: classify_row(row, trust=trust, extreme_pct=extreme))
-    return ok, review, n_low        # na arbitragem todo motivo é dúvida; "abaixo da régua" só existe no modo grading
+    return _split(payload, lambda row: classify_row(row, trust=trust, extreme_pct=extreme))
 
 
 def _section(title: str, rows: list[dict], trust: float,
@@ -279,7 +278,7 @@ def build_markdown(payload: dict, group: int | None = None,
                    sensitivity: list[int] | None = None) -> str:
     if is_grading_payload(payload):
         return build_grading_markdown(payload, group=group)
-    ok, review, n_low = split_buckets(payload)
+    ok, below, review, n_low = split_buckets(payload)
     scope = payload.get("scope") or payload.get("era", "?")
     grupo = f"grupo {group}" if group else f"escopo {scope}"
     graded = payload.get("graded_allow") or []
@@ -291,7 +290,7 @@ def build_markdown(payload: dict, group: int | None = None,
         "# COMC → referência (TCGplayer raw · PriceCharting slabs/LP) — entrega do scan",
         "",
         f"- Snapshot: {payload.get('generated_utc', '?')} (UTC) · {grupo}",
-        f"- OK: {len(ok)} · A conferir, fora do cálculo: {len(review)} (sendo {n_low} do balde low-confidence)"
+        f"- OK: {len(ok)} · Só abaixo da régua: {len(below)} · A conferir, fora do cálculo: {len(review)} (sendo {n_low} do balde low-confidence)"
         + (" — todas as faixas; contagem por limiar abaixo, só das OK" if sensitivity else ""),
         f"- Desconto mínimo: {min_discount}% · piso US$"
         f"{payload.get('min_comc_price', '?')} · condições: {', '.join(c.upper() for c in conditions)}; "
@@ -303,7 +302,7 @@ def build_markdown(payload: dict, group: int | None = None,
     if funnel:
         header.append("- Funil: " + " · ".join(funnel_lines(funnel)))
     header.extend(w for w in (_missing_pages_warning(payload), _top_n_warning(payload)) if w)
-    checked = [row for row in ok + review if row.get("raw_check")]
+    checked = [row for row in ok + below + review if row.get("raw_check")]
     unchecked = sum(row["raw_check"] != "ok" for row in checked)
     if unchecked:
         header.append(f"- ⚠️ Comparação com vendas reais (PriceCharting) não rodou em {unchecked} "
@@ -329,6 +328,8 @@ def build_markdown(payload: dict, group: int | None = None,
     else:
         header.append("")
         body = _section(CLEAN_TITLE, ok, trust, extreme)
+    if below:
+        body += _section(f"## 🟡 {BELOW_RULE_TITLE}", below, trust, extreme)
     body += _section(REVIEW_TITLE, review, trust, extreme)
     body += _unpriced_section(payload, trust, extreme)
     coverage = payload.get("coverage") or {}
@@ -350,7 +351,8 @@ def build_markdown(payload: dict, group: int | None = None,
         "muito acima do preço médio (1,4×) ou do menor anúncio (2×) de lá: referência duvidosa; em set "
         "antigo (até 2019) `market÷menor-anúncio` é só aviso, porque a cópia mais barata costuma "
         "ser estragada. "
-        "`sem-checagem-de-vendas` (nota) = não deu para comparar com vendas reais. "
+        "`liquidez-não-verificada` (`sem-checagem-de-vendas`) = não deu para comparar com pelo menos 3 vendas reais: "
+        "a margem fica à vista, fora do ranking e dos totais. "
         "`TCGplayer-a-partir-de` (nota) = lá já há cópia, de qualquer condição, por esse preço. "
         "`baixa-liquidez(365d)` é nota, não muda o status: ≥3 vendas só em 365 "
         "dias (não em 180). "

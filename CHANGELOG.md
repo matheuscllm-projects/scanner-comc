@@ -10,7 +10,15 @@
   lista própria, fora do ranking, do Top N e dos totais. Com qualquer dúvida junto, vai para "A conferir".
 - **JSON:** as linhas a conferir saíram de `deals` para `review` (e as abaixo da régua para `below_rule`); `count` conta só as OK. **CSV:** vêm depois das OK, com o status e
   sem margem. JSON antigo é lido do mesmo jeito.
-- Nenhuma trava mudou: as mesmas ofertas são marcadas. Só mudou o destino delas.
+- **Versão sem preço próprio:** "Mirror" (sempre), "Promo", "Non-Holo", "Holo", "Unlimited" e outro termo que a referência não
+  confirma mandam a oferta para conferir, em carta solta, LP e slab, em qualquer campo.
+- **Mais de um acabamento possível:** "Holo"/"Foil" em carta com Holofoil e Reverse, e oferta sem rótulo em carta com Normal e
+  Holofoil ou Normal e Unlimited, vão a conferir mesmo com o menor preço.
+- **Versão mais cara** que a mais barata da mesma carta vai a conferir. A Reverse tem motivo próprio: "Reverse mais cara: conferir à mão".
+- **Liquidez não verificada:** carta solta sem comparação com pelo menos 3 vendas reais sai como `ABAIXO_DA_REGUA`, com a margem à
+  vista, fora do ranking e dos totais. Antes era só nota.
+- **Duas leituras da mesma oferta:** a leitura com dúvida vence a limpa, e a oferta aparece uma vez só.
+- **Vendas** Confetti, Galaxy Holo, Gold Border, Altered, Off Center, Holo Bleed, Build A Bear, McDonald's e GameStop saem da mediana.
 
 ## Sem versão — 2026-12-24 — um leitor só para a versão da carta
 

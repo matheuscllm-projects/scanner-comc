@@ -300,7 +300,7 @@ def index():
                                   {"name": "Rarity", "value": "Common"}]}]
     prices = [{"productId": 1, "subTypeName": "Reverse Holofoil", "marketPrice": 3.0,
                "midPrice": None, "lowPrice": None, "highPrice": None, "directLowPrice": None},
-              {"productId": 1, "subTypeName": "Normal", "marketPrice": 1.2,
+              {"productId": 1, "subTypeName": "Normal", "marketPrice": 3.0,
                "midPrice": None, "lowPrice": None, "highPrice": None, "directLowPrice": None}]
     idx.add_group(99, SV_SET, "EVO", products, prices)
     return idx
@@ -458,7 +458,7 @@ def test_below_the_rule_keeps_the_numbers_but_leaves_the_ranking(tmp_path, top_n
     for row in rows:
         status, reasons = gm.classify_grading_row(row)
         row = {**row, "status": status, "review_reasons": " · ".join(reasons)}
-        deals.append(SimpleNamespace(status=status, as_row=lambda r=without_calc(row) if status == "MATCH_REVIEW" else row: r))
+        deals.append(SimpleNamespace(status=status, listing=SimpleNamespace(url=row["card_number"]), as_row=lambda r=without_calc(row) if status == "MATCH_REVIEW" else row: r))
     assert [d.status for d in deals] == ["ABAIXO_DA_REGUA", "MATCH_REVIEW", "OK", "OK"]
     printed = Reporter(_settings(results_dir=tmp_path, top_n=top_n)).flush(deals, "g")
     saved = json.loads((tmp_path / "comc_deals_g_latest.json").read_text(encoding="utf-8"))

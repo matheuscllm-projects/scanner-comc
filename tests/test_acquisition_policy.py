@@ -47,7 +47,7 @@ def test_complete_delivery_keeps_more_than_200_rows_and_reviews(tmp_path):
     rows = [dict(card_number=f'Card {n}', comc_price=50, tcg_reference=100,
                  margin_pct=50, roi_pct=100, spread_abs=50, confidence=1,
                  listing_type='Raw NM', condition='NM', price_field='market') for n in range(251)]
-    deals = [SimpleNamespace(status='OK',as_row=lambda row=row:row) for row in rows]
+    deals = [SimpleNamespace(status='OK',listing=SimpleNamespace(url=row['card_number']),as_row=lambda row=row:row) for row in rows]
     reporter = Reporter(Settings(results_dir=tmp_path))
     reporter.add_unpriced(ComcListing('Unknown',50,'https://www.comc.com/unknown'), 'sem match')
     reporter.flush(deals,'test')

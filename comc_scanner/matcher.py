@@ -245,6 +245,100 @@ def sales_page_issue(listing: ComcListing, product: TcgProduct, url: str) -> str
     return f"página de vendas sem {', '.join(missing)}" if missing else ""
 
 
+# Motivos próprios na lista a conferir, para contar cada um (definição do dono, 24/12/2026).
+FOIL_MANY = "Foil com mais de um acabamento possível"
+PLAIN_MANY = "sem rótulo, mais de um acabamento possível"
+PRICIER_REVERSE = "Reverse mais cara: conferir à mão"      # condição para liberar: CLAUDE.md
+_HOLO_RE = re.compile(r"\b(?:holo(?:foil|graphic)?|foil)\b", re.I)
+_UNLIMITED_RE = re.compile(r"\bunlimited\b", re.I)
+_METADATA_NUMBER_RE = re.compile(r"\s*#\s*\S+")
+_VAGUE_WORDS = _VARIANT_LEFTOVERS - {"holofoil"}
+
+
+def _said_finish(text: str) -> set[str]:
+    """Acabamento e tiragem que o texto diz: "plain" (Non-Holo), "holo", "reverse", "1st", "unlimited"."""
+    said = set(variant_tokens(text) & {"reverse", "1st"})
+    if is_non_holo(text):
+        said.add("plain")
+    if _HOLO_RE.search(strip_known_variants(NON_HOLO_RE.sub(" ", text))):      # o "Foil" de "Master Ball Mirror Foil" é do padrão
+        said.add("holo")
+    if _UNLIMITED_RE.search(text):
+        said.add("unlimited")
+    return said
+
+
+def _fitting(said: set[str], finishes: tuple[str, ...]) -> list[str]:
+    """Os acabamentos da carta que combinam com o que foi dito. Sem rótulo, Reverse e 1ª edição ficam fora: viriam ditas."""
+    fits = [f for f in finishes if ("1st" in f.lower()) == ("1st" in said)]
+    if "unlimited" in said:
+        fits = [f for f in fits if "unlimited" in f.lower()]
+    if "plain" in said:
+        return [f for f in fits if not re.search("holo|reverse", f.lower())]
+    if "reverse" in said:
+        return [f for f in fits if "reverse" in f.lower()]
+    if "holo" in said:
+        return [f for f in fits if "holo" in f.lower()]
+    return [f for f in fits if "reverse" not in f.lower()]
+
+
+def _finish_doubts(said: set[str], finishes: tuple[str, ...], sub_used: str, rarity: str = "") -> list[str]:
+    """O que a oferta diz do acabamento aponta UM acabamento da carta, com preço próprio?
+    Acabamento sem preço no dia também conta como possível."""
+    if "plain" in said and said & {"holo", "reverse"} or {"1st", "unlimited"} <= said:
+        return ["a oferta se contradiz no acabamento"]
+    fits = _fitting(said, finishes)
+    if len(fits) > 1:
+        return [FOIL_MANY if "holo" in said else PLAIN_MANY if not said else "mais de um acabamento possível"]
+    own = sorted(said - {"1st", "reverse"})             # as duas já são conferidas na referência e na página de vendas
+    if not finishes and "holo" in rarity.lower():       # slab sem linha de preço no catálogo: a raridade diz que é holo
+        own = [t for t in own if t != "holo"]
+    if own and (not fits or sub_used and sub_used != fits[0]):
+        return [f"{' '.join(own).replace('plain', 'non-holo')} sem preço próprio"]
+    return []
+
+
+def sales_finish_doubt(listing: ComcListing, finishes: tuple[str, ...]) -> list[str]:
+    """LP, slab e graduação: a página de vendas junta os acabamentos da carta, salvo Reverse e 1ª edição."""
+    said = _said_finish(_signal(listing))
+    if finishes and said & {"1st", "reverse"} and not _fitting(said, finishes):
+        return ["o catálogo não tem o acabamento da oferta"]
+    mixed = [f for f in finishes if ("1st" in f.lower()) == ("1st" in said) and "reverse" not in f.lower()]
+    return ["a página de vendas não separa o acabamento"] if len(mixed) > 1 and "reverse" not in said else []
+
+
+def _version_doubts(listing: ComcListing, card: TcgCard, index: TcgIndex, sub_used: str) -> list[str]:
+    """Dúvidas de versão e acabamento que valem em qualquer fonte de preço, com o motivo escrito."""
+    product, text, said = card.product, _signal(listing), _said_finish(_signal(listing))
+    quals = _product_quals(product)
+    named = variant_tokens(quals) - {"reverse", "1st"} | pattern_tokens(quals) | _odd_words(quals, product)
+    out = []
+    if "mirror" in _words(f"{text} {product.name}"):
+        out.append("Mirror não diz qual é a versão")
+    known = variant_tokens(f"{product.name} {product.set_name} {product.rarity or ''}")
+    sales = listing.graded or (listing.condition or "").strip().lower() == "lp"      # na carta solta NM, `_variant_issue` já confere os outros
+    own_product = {"promo", "classic"} | (_PRODUCT_VARIANTS if sales else set())
+    out += [f"{t} sem preço próprio" for t in sorted(variant_tokens(text) & own_product - known)]
+    tails = [m.group(1) for t in (listing.set_hint, _METADATA_NUMBER_RE.sub("", listing.description or "")) if (m := _HINT_TAIL_RE.search(t or ""))]
+    vague = [w for field in (*_QUALIFIER_RE.findall(listing.raw_name), beyond_name(listing.raw_name, product.name), listing.variation, *tails,
+                             _GRADE_RE.sub(" ", listing.grade_label or "")) if (w := _words(field)) and w <= _VAGUE_WORDS]
+    only_ref = _said_finish(quals) - said - ({"holo"} if named else set())      # "(Cosmos Holo)" = "Cosmos"
+    if only_ref or any((w := _words(q)) and w <= _VAGUE_WORDS for q in _PRODUCT_QUAL_RE.findall(product.name)):
+        out.append(f"a versão na referência é {quals}, e a oferta não confirma")
+    if vague:
+        out.append(f"{' '.join(sorted(vague[0]))} não diz qual é a versão")
+    out += _finish_doubts(said, tuple(card.subtypes), sub_used, product.rarity or "")
+    if named or said & {"reverse", "1st"}:
+        name = normalize_name(clean_card_name(product.name))
+        same = [c for c in index.by_set_number.get((index.resolve_set(product.set_name), parse_number(product.number)), [])
+                if normalize_name(clean_card_name(c.product.name)) == name]
+        prices = [index.finish_price(p) for c in (same or [card]) for p in c.subtypes.values()]
+        own = index.finish_price(card.subtypes[sub_used]) if sub_used else None
+        if len(prices) > 1 and (own is None or None in prices or own[0] > min(p[0] for p in prices) + 0.005):
+            only_reverse = "reverse" in said and "1st" not in said and not named
+            out.append(PRICIER_REVERSE if only_reverse else "versão mais cara que a mais barata da carta")
+    return out
+
+
 def _build_deal(
     listing: ComcListing, card: TcgCard, index: TcgIndex, settings: Settings,
     confidence: float, reason: str,
@@ -262,7 +356,8 @@ def _build_deal(
                     price=TcgPrice(product_id=card.product.product_id, sub_type=prefer),
                     tcg_reference=0.0, price_field_used="", sub_type_used=prefer,
                     margin=float("-inf"), match_confidence=confidence, match_reason=reason,
-                    card_variation=_variation_issue(listing, card))
+                    card_variation=_variation_issue(listing, card), finishes=tuple(card.subtypes),
+                    version_doubts=tuple(_version_doubts(listing, card, index, "")))
     ref_price, sub_used, field_used = ref
     margin = gross_margin(ref_price, listing.price)
     return Deal(
@@ -277,6 +372,8 @@ def _build_deal(
         match_reason=reason,
         ref_variant_issue=_variant_issue(listing, card, sub_used),
         card_variation=_variation_issue(listing, card),
+        finishes=tuple(card.subtypes),
+        version_doubts=tuple(_version_doubts(listing, card, index, sub_used)),
     )
 
 

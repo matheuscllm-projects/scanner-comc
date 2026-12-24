@@ -55,6 +55,8 @@ MIN_COMPARABLE_SALES = 3
 COLUMN_DEVIATION_MAX = 0.30
 # Referência raw NM (TCGplayer market) mais longe que isto da mediana de vendas de carta
 # solta no PriceCharting → plausibilidade falhou → revisar (o preço NÃO muda).
+UNCHECKED = ("error", "missing", "off")       # `raw_check` de quem não foi comparado com ≥3 vendas reais
+UNVERIFIED_LIQUIDITY = "liquidez-não-verificada"
 RAW_SALES_DEVIATION_MAX = 0.40
 # Referência duvidosa com dados do próprio TCGplayer (2026-12-22): market acima de 1,4× o
 # preço médio dos anúncios, ou acima de 2× o menor anúncio (mesmo limite dos scanners de
@@ -225,9 +227,12 @@ def classify_row(row: dict, trust: float = TRUST_CONFIDENCE,
       edition, reverse, shadowless, cosmos, staff, prerelease, jumbo…);
     - `versão-especial(…)` — a oferta é uma versão da carta que a referência não nomeia
       ("Pokemon League", "#49.2"): raw, LP e slab;
+    - `Mirror não diz qual é a versão`, `… sem preço próprio`, `mais de um acabamento possível`, `versão mais cara…` —
+      termo ou acabamento que a referência não confirma, em qualquer fonte de preço (`matcher._version_doubts`);
     - `market÷médio(m)`    — raw NM: TCGplayer market acima de 1,4× o preço médio dos anúncios;
     - `market÷menor-anúncio(m)` — idem, acima de 2× o menor anúncio (em set antigo é nota);
     - `desconto-extremo(≥N%)` — desconto ≥ `extreme_pct`: bom demais, revisar (nunca descartar).
+    ABAIXO_DA_REGUA: `liquidez-não-verificada` sozinha (a comparação com vendas não rodou ou achou menos de 3).
     Baixa liquidez (≥3 vendas só em 365 dias) NÃO entra aqui — é nota (`row_notes`).
     """
     if stored := stored_review(row):
@@ -269,6 +274,7 @@ def classify_row(row: dict, trust: float = TRUST_CONFIDENCE,
         reasons.append("ref=coluna(antigo)")
     if row.get("card_variation"):
         reasons.append(f"versão-especial({row['card_variation']})")
+    reasons.extend(filter(None, str(row.get("version_doubts") or "").split(" · ")))
     if source == "tcgplayer" and row.get("ref_variant_issue"):
         reasons.append(f"impressão≠ref({row['ref_variant_issue']})")
     raw_med = _float_or_none(row.get("raw_sales_median"))
@@ -279,6 +285,8 @@ def classify_row(row: dict, trust: float = TRUST_CONFIDENCE,
     disc = _float_or_none(row.get("margin_pct"))
     if extreme_pct and disc is not None and disc >= extreme_pct:
         reasons.append(f"desconto-extremo(≥{int(extreme_pct)}%)")
+    if not reasons and str(row.get("raw_check") or "") in UNCHECKED:      # carta e preço certos: só não se sabe se vende
+        return STATUS_BELOW_RULE, [UNVERIFIED_LIQUIDITY]
     return (STATUS_REVIEW if reasons else STATUS_OK), reasons
 
 
@@ -291,7 +299,7 @@ def row_notes(row: dict) -> list[str]:
     notes: list[str] = []
     if str(row.get("ref_liquidity") or "") == "low":
         notes.append("baixa-liquidez(365d)")
-    if str(row.get("raw_check") or "") in ("error", "missing"):
+    if str(row.get("raw_check") or "") in UNCHECKED:
         notes.append("sem-checagem-de-vendas")
     notes.extend(reference_doubts(row)[1])
     return notes
@@ -539,6 +547,9 @@ class Reporter:
     def flush(self, deals: list[Deal], label: str, low_confidence: list[Deal] | None = None,
               stats: dict | None = None) -> str:
         """Write latest + timestamped CSV/JSON and print the markdown table."""
+        # Duas leituras da mesma oferta: a que ficou em dúvida vence a limpa, e a oferta aparece uma vez só.
+        deals = [d for d in deals if d.status == STATUS_REVIEW or d.listing.url not in self.unpriced]
+        priced = {d.listing.url for d in [*deals, *(low_confidence or [])]}
         rows = sort_rows([d.as_row() for d in deals if d.status == STATUS_OK])[: self.settings.top_n or None]
         rows = [{"rank": i, **r} for i, r in enumerate(rows, 1)]
         # Fora do Top N, na ordem da coleta: só abaixo da régua (com a conta) e a conferir (sem a conta).
@@ -570,7 +581,7 @@ class Reporter:
             "deals": rows,
             "below_rule": below,
             "review": review,
-            "unpriced_review": list(self.unpriced.values()),
+            "unpriced_review": [r for url, r in self.unpriced.items() if url not in priced],
             "coverage": self.coverage,
             "scan_raw": self.settings.scan_raw, "scan_slabs": self.settings.scan_slabs,
             "low_confidence": [d.as_row() for d in (low_confidence or [])],

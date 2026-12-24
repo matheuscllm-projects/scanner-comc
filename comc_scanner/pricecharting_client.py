@@ -487,10 +487,13 @@ RARITY_RE = re.compile(
 # Impressão que muda o preço e não tem token em ``variant_tokens``.
 _PRINT_RE = {tok: re.compile(rf"\b(?<!no )(?<!non )(?<!non-){rx}\b", re.I) for tok, rx in (
     ("stamped", r"stamp(?:ed)?"), ("Pokemon League", r"(?:pokemon )?league"), ("championship", "championships?"), ("winner", "winner"),
-    ("Pokemon Center", "pokemon center"), ("Prize Pack", r"prize\W*pack"), ("snowflake", r"snow\W*flake"), ("cracked ice", r"cracked\W*ice"),
+    ("Pokemon Center", "pokemon center"), ("Prize Pack", r"prize\W*pack"), ("snowflake", r"snow\W*flake"), ("cracked ice", r"crack(?:ed)?\W*ice"),
     ("red cheeks", "red cheeks"), ("Toys R Us", r"toys?\W*r\W*us"),
     ("4th print", r"(?:4th|fourth)\W+(?:4th\W+)?print(?:ing)?"), ("sketch", "sketch(?:ed)?"),
-    ("printing error", r"mis\W?cuts?|mis\W?prints?|crimp(?:ed)?|ink\W+(?:error|smear)|double\W+print(?:ed)?"))}
+    ("printing error", r"mis\W?cuts?|mis\W?prints?|crimp(?:ed)?|ink\W+(?:error|smear)|double\W+print(?:ed)?|holo\W+bleed"),
+    ("confetti", "confetti"), ("galaxy holo", r"galaxy\W+(?:holo(?:foil)?|foil)"), ("gold border", r"gold\W*border(?:ed)?"),
+    ("altered", "altered"), ("off center", r"off\W*cent(?:er|re)(?:ed)?"), ("Build A Bear", r"build\W*a\W*bear"),
+    ("McDonald's", r"mc\W?donald\W?s?"), ("GameStop", r"game\W?stop"))}
 
 
 def print_tokens(text: str) -> set[str]:

@@ -147,7 +147,7 @@ def test_pipeline_plausibility_agreement_keeps_ok_and_missing_is_counted(monkeyp
     monkeypatch.setattr(pl, "raw_plausibility", lambda *a, **k: None)
     sc2 = pl.Scanner(_settings())
     d = sc2.process_listing(_raw(75.0), _index(), CTX, pl.KIND_RAW)
-    assert d.status == "OK" and d.raw_sales_median is None
+    assert d.status == "ABAIXO_DA_REGUA" and d.raw_sales_median is None and d.margin == 0.25     # liquidez não verificada
     assert sc2.stats["raw_plausibility_missing"] == 1
 
 
@@ -158,7 +158,7 @@ def test_pipeline_plausibility_error_is_counted_and_never_blocks(monkeypatch):
     monkeypatch.setattr(pl, "raw_plausibility", boom)
     sc = pl.Scanner(_settings())
     d = sc.process_listing(_raw(75.0), _index(), CTX, pl.KIND_RAW)
-    assert d is not None and d.status == "OK"
+    assert d is not None and d.status == "ABAIXO_DA_REGUA"
     assert sc.stats["raw_plausibility_error"] == 1 and sc._pc_down is False
 
 
@@ -179,7 +179,7 @@ def test_pipeline_extreme_discount_goes_to_review_not_dropped():
     assert d is not None and d.status == "MATCH_REVIEW"
     assert "desconto-extremo(≥60%)" in d.review_reasons and sc.stats["review"] == 1
     sc2 = pl.Scanner(_settings(extreme_discount_percent=0))
-    assert sc2.process_listing(_raw(30.0), _index(), CTX, pl.KIND_RAW).status == "OK"
+    assert sc2.process_listing(_raw(30.0), _index(), CTX, pl.KIND_RAW).status != "MATCH_REVIEW"
 
 
 # --- entrega ------------------------------------------------------------------------
@@ -204,12 +204,12 @@ def _row(**over):
 
 
 def test_summary_uses_run_extreme_threshold_and_flags_raw_divergence():
-    ok, review, _ = split_buckets(_payload([_row()]))
+    ok, _, review, _ = split_buckets(_payload([_row()]))
     assert not ok and len(review) == 1
     md = build_markdown(_payload([_row()]), group=3)
     assert "TCG÷vendas-raw(329.00)" in md and "desconto-extremo(≥60%)" in md
     assert "868.56" in md  # preço de referência intacto
-    ok2, review2, _ = split_buckets(_payload([_row(raw_sales_median=800.0)], extreme_discount_percent=0))
+    ok2, _, review2, _ = split_buckets(_payload([_row(raw_sales_median=800.0)], extreme_discount_percent=0))
     assert len(ok2) == 1 and not review2  # run com teto desligado + sem divergência → OK
-    ok3, _, _ = split_buckets(_payload([_row(raw_sales_median=800.0, margin_pct=62.1)]))
+    ok3, _, _, _ = split_buckets(_payload([_row(raw_sales_median=800.0, margin_pct=62.1)]))
     assert not ok3  # JSON do run com teto 60 → revisão

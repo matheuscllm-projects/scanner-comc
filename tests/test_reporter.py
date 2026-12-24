@@ -272,14 +272,13 @@ def _scan(tmp_path, monkeypatch, top_n):
     from comc_scanner import pipeline as pl
     from comc_scanner.config import Settings
     from comc_scanner.tcg_index import TcgIndex
-    monkeypatch.setattr(pl, "product_page_url", lambda *a, **k: None)
     prices = {"Pikachu": 100.0, "Eevee": 100.0, "Mew": 100.0, "Ditto": 1000.0, "Snorlax": 100.0, "Onix": 100.0, "Abra": 100.0}
     index = TcgIndex()
     index.add_group(1, "Jungle", "JU",
                     [{"productId": i, "name": n, "url": f"https://www.tcgplayer.com/product/{i}", "extendedData": [{"name": "Number", "value": f"{i}/64"}, {"name": "Rarity", "value": "Rare"}]}
                      for i, n in enumerate(prices, 1)],
                     [{"productId": i, "subTypeName": "Holofoil", "marketPrice": p} for i, p in enumerate(prices.values(), 1)])
-    sc = pl.Scanner(Settings(results_dir=tmp_path, scan_slabs=False, iconic_only=False, raw_plausibility=False, top_n=top_n))
+    sc = pl.Scanner(Settings(results_dir=tmp_path, scan_slabs=False, iconic_only=False, top_n=top_n))
     best = pl.BestDeals(top_n)
     paid = {"Snorlax": (75.0, "NM"), "Ditto": (100.0, "NM"), "Pikachu": (50.0, "NM"), "Eevee": (60.0, "NM"), "Mew": (70.0, "NM"),
             "Onix": (95.0, "NM"), "Abra": (50.0, "HP")}
@@ -293,7 +292,7 @@ def _scan(tmp_path, monkeypatch, top_n):
 
 
 @pytest.mark.parametrize("top_n", [0, 2])
-def test_review_rows_leave_the_calculation_in_every_output(tmp_path, monkeypatch, top_n):
+def test_review_rows_leave_the_calculation_in_every_output(tmp_path, monkeypatch, top_n, checked_by_sales):
     import comc_summary
     sc, printed = _scan(tmp_path, monkeypatch, top_n)
     ok, review = ["Pikachu", "Eevee", "Mew"][:top_n or None], ["Snorlax", "Ditto"]                    # ranking; ordem da coleta
@@ -312,7 +311,7 @@ def test_review_rows_leave_the_calculation_in_every_output(tmp_path, monkeypatch
         cells = [[c.strip() for c in ln.split("|")] for ln in after.splitlines() if "[oferta]" in ln]
         assert [(c[2], c[3], c[6]) for c in cells] == [("—",) * 3] * 2
         assert "Por motivo (o primeiro de cada linha): versão-especial: 1 · desconto-extremo: 1" in after
-    assert f"OK: {len(ok)} · A conferir, fora do cálculo: 2" in comc_summary.build_markdown(saved)
+    assert f"OK: {len(ok)} · Só abaixo da régua: 0 · A conferir, fora do cálculo: 2" in comc_summary.build_markdown(saved)
     assert f"| ≥20% | {len(ok)} |" in comc_summary.build_markdown(saved, sensitivity=[10, 20])
 
 
@@ -320,5 +319,5 @@ def test_old_json_with_the_margin_of_a_review_row_is_cleaned_on_delivery():
     import comc_summary
     row = _deal(confidence=0.80).as_row()
     assert row["margin_pct"] == 30.0                                                     # gravado antes da regra
-    ok, review, _ = comc_summary.split_buckets({"deals": [row]})
+    ok, _, review, _ = comc_summary.split_buckets({"deals": [row]})
     assert ok == [] and review[0]["margin_pct"] is None and review[0]["review_reasons"] == "confiança<0.90"

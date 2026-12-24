@@ -79,7 +79,7 @@ def _section(md: str, title: str) -> str:
 
 
 def test_split_buckets_by_status_and_ranking():
-    ok, review, n_low = split_buckets(_payload())
+    ok, _, review, n_low = split_buckets(_payload())
     assert [r["card"] for r in ok] == ["Charizard ex"]
     assert [r["card"] for r in review] == ["Mewtwo", "Gengar", "Dragonite"]  # ordem do arquivo, sem ranking
     assert all(r["margin_pct"] is r["roi_pct"] is r["spread_abs"] is None for r in review)
@@ -103,7 +103,7 @@ def test_markdown_has_both_sections_all_rows_and_links():
 def test_header_counts_scope_funnel_and_thresholds():
     md = build_markdown(_payload(), group=1)
     assert "grupo 1" in md
-    assert "OK: 1 · A conferir, fora do cálculo: 3 (sendo 1 do balde low-confidence)" in md
+    assert "OK: 1 · Só abaixo da régua: 0 · A conferir, fora do cálculo: 3 (sendo 1 do balde low-confidence)" in md
     assert "Desconto mínimo: 20%" in md and "piso US$10.0" in md
     assert "condições: NM, LP, EX-NM; EX-NM sem preço presumido; LP só com referência LP" in md
     assert "idiomas: en" in md
@@ -142,7 +142,7 @@ def test_low_liquidity_note_stays_ok_in_delivery():
                              ref_source="pricecharting-sales", ref_n_sales=4,
                              ref_liquidity="low", ref_window_days=365)]
     payload["low_confidence"] = []
-    ok, review, _ = split_buckets(payload)
+    ok, _, review, _ = split_buckets(payload)
     assert [r["card"] for r in ok] == ["Charizard ex"] and review == []
     md = build_markdown(payload)
     line = next(ln for ln in _section(md, CLEAN_TITLE).splitlines() if "Charizard" in ln)
@@ -211,7 +211,7 @@ def test_delivery_uses_the_runs_trust_confidence_not_module_default():
     payload["deals"] = [_row(rank=1, name="Charizard ex", number="199/165", comc=45.0,
                              ref=100.0, confidence=0.92, pokemon="Charizard", prank=1)]
     payload["low_confidence"] = []
-    ok, review, _ = split_buckets(payload)
+    ok, _, review, _ = split_buckets(payload)
     assert ok == [] and [r["card"] for r in review] == ["Charizard ex"]
     md = build_markdown(payload)
     line = next(ln for ln in md.splitlines() if "Charizard ex" in ln and ln.startswith("|"))
@@ -229,7 +229,7 @@ def test_legacy_payload_with_profit_abs_still_renders():
                ref_url="https://www.pricecharting.com/game/x/luxray")
     row["profit_abs"] = row.pop("spread_abs")
     payload["deals"], payload["low_confidence"] = [row], []
-    ok, review, _ = split_buckets(payload)
+    ok, _, review, _ = split_buckets(payload)
     assert ok == [] and [r["card"] for r in review] == ["Luxray ex"]
     line = next(ln for ln in build_markdown(payload).splitlines() if "Luxray" in ln)
     assert "| — | — | 69.25 |" in line and "| — | Luxray |" in line and "ref=coluna(antigo)" in line

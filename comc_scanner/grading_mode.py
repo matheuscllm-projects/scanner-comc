@@ -25,7 +25,7 @@ O que este módulo faz (funções puras, sem rede):
    procura (vendas por mês da nota máxima) e economia (VE sobre o custo). Escassez e
    procura usam as MESMAS faixas do ``pokemon-longterm-outlook`` (``scoring.py``).
 
-3. O status da linha (``classify_grading_row``): OK ou REVISAR com os motivos.
+3. O status da linha (``classify_grading_row``): OK, ABAIXO_DA_REGUA (só `VE<0`) ou MATCH_REVIEW, com os motivos.
 
 Limites que a entrega declara (não esconder):
 
@@ -65,7 +65,7 @@ POKEMON_RANK_BANDS = ((10, 25), (25, 20), (50, 14), (100, 8))
 POKEMON_FLOOR = 3
 # Economia: retorno do valor esperado sobre o custo total (%).
 ECONOMY_ROI_BANDS = ((100.0, 25), (50.0, 20), (25.0, 14), (0.0, 8))
-# Retorno esperado a partir do qual a linha é "boa demais": vai para REVISAR, nunca é
+# Retorno esperado a partir do qual a linha é "boa demais": vai a conferir, nunca é
 # descartada (mesma ideia do `desconto-extremo` da arbitragem). Caso real que motivou
 # (2026-11-16): Eevee 125 reverse de Evolving Skies, PSA 10 a US$2.773 com 16 no censo
 # e a PSA 10 valendo ~60× a nota 9 — pode ser venda atípica, não mercado.
@@ -89,7 +89,7 @@ GRADER_PLANS: dict[str, GraderPlan] = {
                       pop_key="psa", second_pop_index=8, default_cost=59.0),
     # O censo CGC do PriceCharting tem 10 posições (notas inteiras 1..10): não separa
     # 9.5 de 9 nem Pristine de Gem Mint. A taxa sai aproximada e a linha vai SEMPRE
-    # para REVISAR com o motivo `censo-CGC-aproximado`.
+    # para MATCH_REVIEW com o motivo `censo-CGC-aproximado`.
     "CGC": GraderPlan(grader="CGC", top=Grade("CGC", 10.0, "GEM"), second=Grade("CGC", 9.5),
                       pop_key="cgc", second_pop_index=8, default_cost=10.0,
                       census_note="censo-CGC-aproximado"),
@@ -329,7 +329,7 @@ def classify_grading_row(row: dict, trust: float = 0.90) -> tuple[str, list[str]
     cru é preço 'market' real, a nota máxima tem ≥3 vendas comparáveis, o censo é
     utilizável e o valor esperado não é negativo.
 
-    Motivos de REVISAR:
+    Motivos de MATCH_REVIEW:
     - `confiança<x`           — match carta↔catálogo abaixo do limiar do run;
     - `cru:mid|low`           — valor cru veio de fallback do TCGplayer (não é venda);
     - `cru:market÷médio(m)`   — valor cru acima de 1,4× o preço médio dos anúncios;
@@ -359,6 +359,7 @@ def classify_grading_row(row: dict, trust: float = 0.90) -> tuple[str, list[str]
         reasons.append(f"cru:market÷médio({mid:.2f})")
     if row.get("card_variation"):
         reasons.append(f"versão-especial({row['card_variation']})")
+    reasons.extend(filter(None, str(row.get("version_doubts") or "").split(" · ")))
     if row.get("ref_variant_issue"):
         reasons.append(f"cru:impressão≠ref({row['ref_variant_issue']})")
     n = _num(row, "grading_top_n_sales")
