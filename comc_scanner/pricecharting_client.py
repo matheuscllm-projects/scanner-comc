@@ -53,6 +53,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .grading import pc_price_key
+from .normalize import NON_HOLO_RE
 from .pokemon_names import POKEMON_NAMES, TRAINER_NAMES
 from .saved_pages import PageNotSaved, SavedPages
 
@@ -493,7 +494,11 @@ _PRINT_RE = {tok: re.compile(rf"\b(?<!no )(?<!non )(?<!non-){rx}\b", re.I) for t
     ("printing error", r"mis\W?cuts?|mis\W?prints?|crimp(?:ed)?|ink\W+(?:error|smear)|double\W+print(?:ed)?|holo\W+bleed"),
     ("confetti", "confetti"), ("galaxy holo", r"galaxy\W+(?:holo(?:foil)?|foil)"), ("gold border", r"gold\W*border(?:ed)?"),
     ("altered", "altered"), ("off center", r"off\W*cent(?:er|re)(?:ed)?"), ("Build A Bear", r"build\W*a\W*bear"),
-    ("McDonald's", r"mc\W?donald\W?s?"), ("GameStop", r"game\W?stop"))}
+    ("McDonald's", r"mc\W?donald\W?s?"), ("GameStop", r"game\W?stop"),
+    ("textured", "textured?"), ("glossy", "gloss(?:y)?"), ("sparkle", "sparkles?"), ("black dot", r"black\W+dot"),
+    ("Deck Exclusive", r"(?:theme\W+)?deck\W+exclusive"), ("EB Games", r"eb\W?games?"), ("E3", r"(?<![\w/#-])e3(?![\w/-])"))}
+# Só na leitura das VENDAS: na oferta, "Mirror" e "Non-Holo" têm motivo próprio (``matcher._version_doubts``).
+_SALE_ONLY_RE = {"mirror": re.compile(r"\bmirror\b", re.I), "non-holo": NON_HOLO_RE}
 
 
 def print_tokens(text: str) -> set[str]:
@@ -513,6 +518,11 @@ def extra_prints(text: str, card_name, set_name="") -> set[str]:
     product = f"{beyond_name(str(card_name), card_name)} {set_name}"
     extra = print_tokens(beyond_name(text, card_name)) - print_tokens(product)
     return extra - {"stamped"} if variant_tokens(product) & {"staff", "prerelease"} else extra
+
+
+def _other_finish(title: str, card_name, plain: bool = False) -> bool:
+    text, product = beyond_name(title, card_name), beyond_name(str(card_name), card_name)
+    return any(rx.search(text) and not rx.search(product) for t, rx in _SALE_ONLY_RE.items() if not (plain and t == "non-holo"))
 
 
 def spelled_out(text: str) -> str:
@@ -1001,12 +1011,13 @@ def has_pattern(card_name) -> bool:
     return bool(pattern_tokens(card_name, card_name))
 
 
-def _card_sales(page: str, card_name, set_label="") -> list[dict]:
+def _card_sales(page: str, card_name, set_label="", plain: bool = False) -> list[dict]:
     """Vendas da página, sem as que citam um padrão ou carimbo que o produto não tem: "Eevee 074/131 Master Ball PSA 10"
-    é o padrão, mesmo sem a palavra "pattern", também na página da Trainer "Master Ball"; "Eevee Stamped" é outra impressão."""
+    é o padrão, mesmo sem a palavra "pattern", também na página da Trainer "Master Ball"; "Eevee Stamped" é outra impressão.
+    ``plain``: a carta comum não é holo, e a venda "Non Holo" é dela."""
     return [s for s in parse_sales(page) if not pattern_tokens(s["title"], card_name)
             and not other_card_ball(s["title"], card_name, str(set_label or ""))
-            and not extra_prints(s["title"], card_name, set_label or "")]
+            and not extra_prints(s["title"], card_name, set_label or "") and not _other_finish(s["title"], card_name, plain)]
 
 
 def _product_path(card_name, number, set_label, cache_dir: str | None = None,
@@ -1107,7 +1118,7 @@ class GradingSnapshot:
 
 
 def grading_snapshot(card_name, number, set_label, grades, cache_dir: str | None = None,
-                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None) -> GradingSnapshot | None:
+                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None, plain: bool = False) -> GradingSnapshot | None:
     """Nome+número+set+variante → página EXATA da variante → referências por nota
     (mesma regra dos slabs: mediana de vendas da MESMA certificadora+nota+variante),
     censo de população e volume. None = nenhuma página casa carta+variante (nunca usa
@@ -1133,7 +1144,7 @@ def grading_snapshot(card_name, number, set_label, grades, cache_dir: str | None
     sales = parse_sales(page)
     if pages is None and not parse_grade_prices(page) and not sales:
         raise PcError(f"PriceCharting sem tabelas de preço/vendas em {url} (layout mudou?)")
-    card_sales = _card_sales(page, card_name, set_name)
+    card_sales = _card_sales(page, card_name, set_name, plain)
     refs: dict[str, SalesRef | None] = {}
     comps_180d: dict[str, int] = {}
     for grade in grades:
@@ -1148,7 +1159,7 @@ def grading_snapshot(card_name, number, set_label, grades, cache_dir: str | None
 # --- API usada pelo pipeline ---------------------------------------------------
 
 def product_page_url(card_name, number, set_label, cache_dir: str | None = None,
-                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None) -> str | None:
+                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None, plain: bool = False) -> str | None:
     """URL da página EXATA da carta no PriceCharting (mesmo match nome+número+set dos
     slabs) — usada como link `[referência]` das cartas soltas (operador 2026-09-02: a
     página do PC é mais informativa: vendas eBay, gráfico, PSA 10/9). O PREÇO raw continua
@@ -1160,7 +1171,7 @@ def product_page_url(card_name, number, set_label, cache_dir: str | None = None,
 
 
 def graded_reference(card_name, number, set_label, grade, cache_dir: str | None = None,
-                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None) -> SalesRef | None:
+                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None, plain: bool = False) -> SalesRef | None:
     """Nome+número+set+nota → SalesRef (mediana de vendas da MESMA certificadora + nota +
     subcategoria + variante) ou None — nunca inventa. ``variants`` = ``variant_tokens``
     da listagem da COMC. A coluna EXATA da nota, quando a página tem, vai em
@@ -1170,7 +1181,7 @@ def graded_reference(card_name, number, set_label, grade, cache_dir: str | None 
     if found is None:
         return None
     url, page = found
-    comps = comparable_sales(_card_sales(page, card_name, set_label), grade.grader, grade.value, grade.qualifier, variants)
+    comps = comparable_sales(_card_sales(page, card_name, set_label, plain), grade.grader, grade.value, grade.qualifier, variants)
     ref = sales_reference(comps, url, grade.label, allow_thin=True)
     if ref is None:
         log.info("PC: %s #%s sem vendas comparáveis de %s%s em %d dias (%d fora da janela).",
@@ -1187,7 +1198,7 @@ def graded_reference(card_name, number, set_label, grade, cache_dir: str | None 
 def raw_condition_reference(card_name, number, set_label, condition: str = "LP",
                             cache_dir: str | None = None,
                             variants: frozenset[str] = frozenset(),
-                            pages: SavedPages | None = None) -> SalesRef | None:
+                            pages: SavedPages | None = None, plain: bool = False) -> SalesRef | None:
     """Carta SOLTA em condição LP → SalesRef (mediana de ≥3 vendas cujo título diz LP /
     Lightly Played, sem nota nem outra condição, mesma variante) ou None. Só "LP" é
     suportado (ValueError para outra condição: NM/EX-NM vêm do TCGplayer). LP nunca
@@ -1198,7 +1209,7 @@ def raw_condition_reference(card_name, number, set_label, condition: str = "LP",
     if found is None:
         return None
     url, page = found
-    comps = lp_sales(_card_sales(page, card_name, set_label), variants)
+    comps = lp_sales(_card_sales(page, card_name, set_label, plain), variants)
     ref = sales_reference(comps, url, "LP", allow_thin=False)
     if ref is None:
         log.info("PC: %s #%s sem ≥%d vendas LP comparáveis%s em %d dias (%d achadas).",
@@ -1208,7 +1219,7 @@ def raw_condition_reference(card_name, number, set_label, condition: str = "LP",
 
 
 def raw_plausibility(card_name, number, set_label, cache_dir: str | None = None,
-                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None) -> SalesRef | None:
+                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None, plain: bool = False) -> SalesRef | None:
     """TESTE DE PLAUSIBILIDADE da referência raw NM (operador, 2026-09-06): mediana
     de ≥3 vendas concluídas de carta SOLTA (qualquer condição, sem nota, mesma
     variante) em até 365 dias. NUNCA substitui o TCGplayer market — o pipeline só
@@ -1219,5 +1230,5 @@ def raw_plausibility(card_name, number, set_label, cache_dir: str | None = None,
     if found is None:
         return None
     url, page = found
-    comps = ungraded_sales(_card_sales(page, card_name, set_label), variants)
+    comps = ungraded_sales(_card_sales(page, card_name, set_label, plain), variants)
     return sales_reference(comps, url, "raw", allow_thin=False)

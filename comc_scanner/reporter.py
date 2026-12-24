@@ -518,7 +518,7 @@ class Reporter:
 
     def add_unpriced(self, listing, reason: str) -> None:
         reason = reason.replace("no_reference", "sem vendas comparáveis suficientes").replace("pc_error", "fonte de vendas indisponível").replace("not_saved", "falta salvar a página do PriceCharting").replace("malformed", "nota não reconhecida")
-        self.unpriced[listing.url] = {
+        self.unpriced[listing.offer_id] = {
             "card_number": f"{listing.raw_name} {listing.number_hint or ''}".strip(),
             "set": listing.set_hint or "", "condition": listing.condition,
             "language": listing.language or "en",
@@ -551,8 +551,8 @@ class Reporter:
               stats: dict | None = None) -> str:
         """Write latest + timestamped CSV/JSON and print the markdown table."""
         # Duas leituras da mesma oferta: a que ficou em dúvida vence a limpa, e a oferta aparece uma vez só.
-        deals = [d for d in deals if d.status == STATUS_REVIEW or d.listing.url not in self.unpriced]
-        priced = {d.listing.url for d in [*deals, *(low_confidence or [])]}
+        deals = [d for d in deals if d.status == STATUS_REVIEW or d.listing.offer_id not in self.unpriced]
+        priced = {d.listing.offer_id for d in [*deals, *(low_confidence or [])]}
         rows = sort_rows([d.as_row() for d in deals if d.status == STATUS_OK])[: self.settings.top_n or None]
         rows = [{"rank": i, **r} for i, r in enumerate(rows, 1)]
         # Fora do Top N, na ordem da coleta: só abaixo da régua (com a conta) e a conferir (sem a conta).

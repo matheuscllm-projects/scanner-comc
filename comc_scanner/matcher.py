@@ -249,6 +249,7 @@ def sales_page_issue(listing: ComcListing, product: TcgProduct, url: str) -> str
 FOIL_MANY = "Foil com mais de um acabamento possível"
 PLAIN_MANY = "sem rótulo, mais de um acabamento possível"
 PRICIER_REVERSE = "Reverse mais cara: conferir à mão"      # condição para liberar: CLAUDE.md
+_ONLY_NAMES = {"reverse": "Reverse", "1st": "1ª edição"}
 _HOLO_RE = re.compile(r"\b(?:holo(?:foil|graphic)?|foil)\b", re.I)
 _UNLIMITED_RE = re.compile(r"\bunlimited\b", re.I)
 _METADATA_NUMBER_RE = re.compile(r"\s*#\s*\S+")
@@ -281,11 +282,21 @@ def _fitting(said: set[str], finishes: tuple[str, ...]) -> list[str]:
     return [f for f in fits if "reverse" not in f.lower()]
 
 
+def plain_card(finishes: tuple[str, ...]) -> bool:
+    """A versão comum da carta não é holo? Aí a venda "Non Holo" é dela mesma (caso real: Charmander de Evolutions)."""
+    common = [f for f in finishes if "reverse" not in f.lower()]
+    return bool(common) and not any("holo" in f.lower() for f in common)
+
+
 def _finish_doubts(said: set[str], finishes: tuple[str, ...], sub_used: str, rarity: str = "") -> list[str]:
     """O que a oferta diz do acabamento aponta UM acabamento da carta, com preço próprio?
     Acabamento sem preço no dia também conta como possível."""
     if "plain" in said and said & {"holo", "reverse"} or {"1st", "unlimited"} <= said:
         return ["a oferta se contradiz no acabamento"]
+    unsaid = [{t for t in ("reverse", "1st") if t in f.lower()} - said for f in finishes]
+    if unsaid and all(unsaid):                          # nenhuma versão comum no catálogo para ser a da oferta calada
+        names = " ou ".join(sorted({_ONLY_NAMES[t] for u in unsaid for t in u}))
+        return [f"a carta só existe em {names} no catálogo, e a oferta não diz"]
     fits = _fitting(said, finishes)
     if len(fits) > 1:
         return [FOIL_MANY if "holo" in said else PLAIN_MANY if not said else "mais de um acabamento possível"]
@@ -312,7 +323,7 @@ def _version_doubts(listing: ComcListing, card: TcgCard, index: TcgIndex, sub_us
     quals = _product_quals(product)
     named = variant_tokens(quals) - {"reverse", "1st"} | pattern_tokens(quals) | _odd_words(quals, product)
     out = []
-    if "mirror" in _words(f"{text} {product.name}"):
+    if "mirror" in _words(" ".join(beyond_name(t, product.name) for t in (text, product.name))):       # "Silver Mirror" é o nome
         out.append("Mirror não diz qual é a versão")
     known = variant_tokens(f"{product.name} {product.set_name} {product.rarity or ''}")
     sales = listing.graded or (listing.condition or "").strip().lower() == "lp"      # na carta solta NM, `_variant_issue` já confere os outros

@@ -286,12 +286,17 @@ Configuração por env (`.env.example` lista tudo): `MIN_DISCOUNT_PERCENT`,
   17 delas Reverse. Limites da medida: só Evolving Skies e Base Set, e acabamento sem preço guardado não aparece, então os
   casos de mais de um acabamento podem ser mais.
 - **Duas leituras da mesma oferta**: a leitura com dúvida vence a limpa, nas duas ordens (`pipeline.BestDeals.add` e
-  `Reporter.flush`); a oferta aparece uma vez só.
+  `Reporter.flush`); a oferta aparece uma vez só. A chave é a OFERTA (`ComcListing.offer_id`, o endereço numa grafia só);
+  o `item_id` da COMC é da CARTA e junta a solta com as notas dela. A leitura em dúvida que não passa no corte de preço sai
+  do funil marcada `below_cut`: sozinha não é listada, mas vence a leitura limpa da mesma oferta.
+- **Carta que no catálogo só existe em Reverse ou 1ª edição**, com a oferta calada: a conferir, com o mesmo motivo em carta
+  solta, LP e slab.
+- **Venda com termo de versão** que a carta não tem fica fora da mediana. "Non Holo" conta quando a carta comum não é holo.
 
 ## Testes
 
 ```bash
-python -m pytest tests/    # 1167 testes — offline, sem rede, sem browser
+python -m pytest tests/    # 1297 testes — offline, sem rede, sem browser
 ```
 
 `tests/fixtures/` traz páginas REAIS: vitrine ungraded (2026-06-08), duas vitrines

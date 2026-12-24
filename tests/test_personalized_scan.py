@@ -88,7 +88,7 @@ def test_language_in_url_never_reaches_english_reference(tmp_path, marker, langu
     scanner = Scanner(_settings(languages=frozenset({language}), results_dir=tmp_path))
     with patch("comc_scanner.pipeline.match", side_effect=AssertionError("English reference")):
         assert scanner.process_listing(listing, TcgIndex(), None, kind) is None
-    assert scanner.reporter.unpriced[listing.url]["language"] == language
+    assert scanner.reporter.unpriced[listing.offer_id]["language"] == language
     assert scanner.stats["foreign_discovery"] == 1
 
 

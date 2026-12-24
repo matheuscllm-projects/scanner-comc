@@ -36,7 +36,8 @@ SAYS = {
     **{w: {w.lower()} for w in ("Shadowless", "Staff", "Prerelease", "Cosmos", "Error", "Signed", "Promo", "Metal", "Jumbo", "Custom",
                                 "Stamped", "Championship", "Winner", "Snowflake", "Sketch", "Confetti", "Altered", "Energy Symbol",
                                 "Pokemon League", "Pokemon Center", "Prize Pack", "Cracked Ice", "Red Cheeks", "Toys R Us", "4th Print",
-                                "Gold Border", "Off Center", "Build A Bear", "McDonald's", "GameStop")},
+                                "Gold Border", "Off Center", "Build A Bear", "McDonald's", "GameStop", "Textured", "Glossy", "Sparkle", "Black Dot", "Deck Exclusive",
+                                "EB Games", "E3")},
     "Classic Collection": {"classic"}, "Celebrations": {"classic"}, "Pre-Release": {"prerelease"}, "Misprint": {"error"},
     "Oversized": {"jumbo"}, "Proxy": {"custom"}, "Autographed": {"signed"}, "Miscut": {"printing error"}, "Crack Ice": {"cracked ice"},
     "Holo Bleed": {"printing error", HOLO}, "Galaxy Holo": {"galaxy holo", HOLO}, "Rocket Mirror": {"team rocket"},
@@ -47,7 +48,8 @@ SAYS = {
 }
 PAIRS = [t for t in SAYS if not t.endswith(" Ball") or t == "Master Ball"]       # as 31 bolas são a mesma regra: uma basta nos pares
 SUBS = [("Holofoil",), ("Normal",), ("Normal", "Reverse Holofoil"), ("Holofoil", "Reverse Holofoil"), ("Normal", "Holofoil"),
-        ("Normal", "Unlimited"), ("Unlimited", "1st Edition"), ("Unlimited Holofoil", "1st Edition Holofoil")]
+        ("Normal", "Unlimited"), ("Unlimited", "1st Edition"), ("Unlimited Holofoil", "1st Edition Holofoil"),
+        ("Reverse Holofoil",), ("1st Edition Holofoil",)]
 NM, LP, SLAB = "TCGplayer NM", "vendas LP", "vendas slab"
 
 
@@ -59,6 +61,8 @@ def _may_approve(terms, version, subs, source, sub_used) -> bool:
         return False
     if PLAIN in said and said & {HOLO, REVERSE} or {FIRST, UNLIMITED} <= said:
         return False
+    if all("Reverse" in s and REVERSE not in said or "1st" in s and FIRST not in said for s in subs):
+        return False                    # só existe na versão que a oferta não diz
     fits = [s for s in subs if ("1st" in s) == (FIRST in said) and (UNLIMITED not in said or "Unlimited" in s) and (
         "Reverse" in s if REVERSE in said else "Holofoil" in s if HOLO in said
         else not re.search("Holofoil|Reverse", s) if PLAIN in said else "Reverse" not in s)]
@@ -367,3 +371,155 @@ def test_liquidez_nao_verificada_mostra_a_margem_fora_do_ranking(scan, tmp_path,
 def test_venda_de_outra_impressao_sai_da_mediana(monkeypatch, qual):
     _site(monkeypatch, f"Eevee {qual} 074/131 PSA 10", "Eevee 074/131 PSA 10")
     assert [s["title"] for s in pc._card_sales(pc.fetch_page("page"), "Eevee", PRE)] == ["Eevee 074/131 PSA 10"]
+
+
+# --- a identidade é da oferta, não da carta -----------------------------------------------------------
+
+BASE_URL = "https://www.comc.com/Cards/Pokemon/2025/Pok%c3%a9mon_-_Base/74/Eevee/123"
+
+
+def _read(scan, url, source=NM, terms=("Secret",), price=50.0):
+    L = next(iter(_offers(terms, source, False)))
+    L.url, L.item_id, L.price = url, "123", price
+    return scan(_index(["Eevee"], ("Holofoil",)), L, source)
+
+
+@pytest.mark.parametrize("raw_first", [True, False])
+@pytest.mark.parametrize("slab_terms", [("Secret",), ("Mirror",)], ids=["slab limpo", "slab em dúvida"])
+def test_solta_e_slab_da_mesma_carta_ficam_as_duas(scan, slab_terms, raw_first):
+    """Na COMC o `item_id` é da carta: a solta e a PSA 10 têm o mesmo, com endereços diferentes."""
+    raw, slab = _read(scan, f"{BASE_URL}/Ungraded/COMC/NM"), _read(scan, f"{BASE_URL}/Graded/PSA/10", SLAB, slab_terms)
+    assert raw.listing.item_id == slab.listing.item_id and raw.status == "OK"
+    best = pl.BestDeals(0)
+    assert [best.add(d, 0.8, 0.0) for d in ((raw, slab) if raw_first else (slab, raw))] == [True, True]
+    assert {d.listing.url: d.status for d in best.qualifying()} == {raw.listing.url: "OK", slab.listing.url: slab.status}
+
+
+@pytest.mark.parametrize("page,total", [("base", 58), ("151", 77), ("evs_auction", 96)])
+def test_nenhuma_oferta_das_paginas_salvas_some_na_juncao(scan, page, total):
+    from pathlib import Path
+
+    from comc_scanner.comc_scraper import parse_page
+    offers = parse_page((Path(__file__).parent / "fixtures" / f"comc_graded_{page}_capture.html").read_text(encoding="utf-8"))
+    best, deal = pl.BestDeals(0), _read(scan, "x")
+    from dataclasses import replace
+    assert len(offers) == total == sum(best.add(replace(deal, listing=L), 0.8, 0.0) for L in offers) == len(best.qualifying())
+
+
+def test_a_mesma_oferta_com_o_endereco_escrito_de_outro_jeito():
+    def key(url):
+        return ComcListing(raw_name="Eevee", price=1.0, url=url, item_id="123").offer_id
+    url = f"{BASE_URL}/Ungraded/COMC/NM"
+    for same in (url.replace("https://www.comc.com", ""), url.replace("www.", ""), url.replace("%c3%a9", "%C3%A9"), url.replace("%c3%a9", "é"),
+                 url + "/", url.upper().replace("HTTPS://WWW.COMC.COM", "https://www.comc.com")):
+        assert key(same) == key(url), same
+    for other in (url.replace("/NM", "/LP"), url.replace("/123/", "/124/"), url.replace("Ungraded/COMC/NM", "Graded/PSA/10"), url + "?x=1"):
+        assert key(other) != key(url), other
+    assert key("") == "123"
+
+
+@pytest.mark.parametrize("doubt_first", [False, True])
+@pytest.mark.parametrize("source,price", [(NM, 90.0), (SLAB, 90.0), (LP, 90.0)])
+def test_duvida_abaixo_do_corte_vence_a_leitura_limpa(scan, source, price, doubt_first):
+    """A mesma oferta limpa a US$ 50 e depois "Mirror" acima do corte: a segunda leitura não pode sumir antes da junção."""
+    url = f"{BASE_URL}/x"
+    clean, doubt = _read(scan, url, source), _read(scan, url, source, ("Mirror",), price)
+    assert clean.status == "OK" and doubt.below_cut and doubt.status == "MATCH_REVIEW"
+    best = pl.BestDeals(0)
+    assert [best.add(d, 0.8, 0.3) for d in ((doubt, clean) if doubt_first else (clean, doubt))] == ([False, True] if doubt_first else [True, False])
+    assert best.qualifying() == [doubt] and doubt.as_row()["margin_pct"] is None
+    alone = pl.BestDeals(0)                       # sozinha, continua fora da entrega: não passou no corte
+    alone.add(doubt, 0.8, 0.3)
+    assert alone.qualifying() == [] == alone.low_conf()
+    assert _read(scan, url, source, ("Secret",), price) is None       # limpa e acima do corte: morre no funil, como antes
+
+
+@pytest.mark.parametrize("doubt_first", [False, True])
+def test_duvida_abaixo_do_corte_no_scan_inteiro(tmp_path, monkeypatch, checked_by_sales, doubt_first):
+    from tests.test_precos_rodada_b_2312 import _char, _run
+    clean = _char("a", "Pokemon Base Set - Base", price=50.0)
+    doubt = _char("a", "Pokemon Base Set - Base - Mirror", price=90.0)
+    page = [doubt, clean] if doubt_first else [clean, doubt]
+    others = [_char(f"b{i}", "Pokemon Base Set - Base", price=50.0) for i in range(8)]
+    sc, _ = _run(tmp_path, monkeypatch, {"Base Set": 100.0}, [*page, *others])
+    saved = json.loads((tmp_path / "comc_deals_t_latest.json").read_text(encoding="utf-8"))
+    assert (saved["count"], len(saved["review"])) == (8, 1) and "Mirror não diz" in saved["review"][0]["review_reasons"]
+    assert sc.stats["below_discount"] == 1 and sc.stats["dedup_dropped"] == 0
+
+
+# --- vendas de outra impressão e carta sem versão comum -----------------------------------------------
+
+SOLD = [t for t in SAYS if SAYS[t] - {FILLER, SAME, HOLO, UNLIMITED}]       # "Holo" e "Unlimited" são a própria carta comum
+
+
+@pytest.mark.parametrize("term", SOLD)
+def test_venda_com_termo_conhecido_fica_fora_da_mediana_da_comum(monkeypatch, term):
+    """Todo termo de versão que a classificação conhece também tira a venda da conta: solta, LP e slab."""
+    plain = ["Eevee 074/131 PSA 10", "Eevee 074/131 LP", "Eevee 074/131"]
+    _site(monkeypatch, *plain, *(t.replace("Eevee", f"Eevee {term}") for t in plain))
+    sales = pc._card_sales(pc.fetch_page("page"), "Eevee", PRE)
+    kept = [*pc.comparable_sales(sales, "PSA", 10.0), *pc.lp_sales(sales), *pc.ungraded_sales(sales)]
+    assert {s["title"] for s in kept} == set(plain)
+
+
+@pytest.mark.parametrize("card,title,stays", [
+    ("Eevee (Textured)", "Eevee Textured PSA 10", True), ("Eevee (Glossy)", "Eevee Glossy PSA 10", True),
+    ("Silver Mirror", "Silver Mirror 89/122 PSA 10", True), ("Silver Mirror", "Silver Mirror Mirror Foil PSA 10", False),
+    ("Eevee (Non-Holo)", "Eevee Non-Holo PSA 10", True), ("Pikachu (E3 Stamped)", "Pikachu E3 Stamped PSA 10", True),
+    ("Pikachu", "Pikachu E3 Promo PSA 10", False), ("Pikachu", "Pikachu #E3 PSA 10", True), ("Pikachu", "Pikachu TG-E3/E30 PSA 10", True)])
+def test_termo_que_e_da_propria_carta_nao_tira_a_venda(monkeypatch, card, title, stays):
+    _site(monkeypatch, title)
+    assert len(pc._card_sales(pc.fetch_page("page"), card, PRE)) == stays
+
+
+@pytest.mark.parametrize("finishes,kept", [(("Normal", "Reverse Holofoil"), 6), (("Holofoil",), 3)])
+def test_venda_non_holo_conta_na_carta_que_nao_e_holo(monkeypatch, finishes, kept):
+    """Caso real das páginas salvas: "Charmander PSA 7 Non Holo" é a própria carta comum. Numa carta holo, é a de deck."""
+    from comc_scanner.matcher import plain_card
+    _site(monkeypatch, *["Eevee 074/131 PSA 10"] * 3, *["Eevee 074/131 Non Holo PSA 10"] * 3)
+    from comc_scanner.grading import parse_grade
+    ref = pc.graded_reference("Eevee", "074/131", PRE, parse_grade("PSA", "10"), plain=plain_card(finishes))
+    assert ref.n_sales == kept
+
+
+def test_a_solta_a_lp_e_o_slab_leem_as_vendas_pelo_acabamento_da_carta(scan, monkeypatch):
+    seen = []
+    real = pc._card_sales
+    monkeypatch.setattr(pc, "_card_sales", lambda page, name, label="", plain=False: seen.append(plain) or real(page, name, label, plain))
+    for subs, plain in ((("Normal",), True), (("Holofoil",), False)):
+        for source in (LP, SLAB):
+            scan(_index(["Eevee"], subs), next(iter(_offers(("Secret",), source, False))), source)
+            assert seen.pop() is plain and not seen
+
+
+@pytest.mark.parametrize("sub,name", [("Reverse Holofoil", "Reverse"), ("1st Edition Holofoil", "1ª edição"), ("1st Edition", "1ª edição")])
+@pytest.mark.parametrize("terms", [("Secret",), ("Holo",)])
+def test_carta_so_reverse_ou_1a_edicao_com_oferta_calada(scan, sub, name, terms):
+    for source in (NM, LP, SLAB):
+        deal = scan(_index(["Eevee"], (sub,)), next(iter(_offers(terms, source, False))), source)
+        assert deal.review_reasons[0] == f"a carta só existe em {name} no catálogo, e a oferta não diz", source
+
+
+@pytest.mark.parametrize("reverse", ["reverse", "reverse-holofoil"])
+def test_tcgdex_no_formato_da_documentacao(scan, reverse):
+    """Exemplo de tcgdex.dev/markets-prices: carta com Normal e Reverse, sem a chave `holofoil`. A oferta sem rótulo segue limpa.
+    O exemplo não mostra `productId`; o código o exige e, sem ele, a carta fica sem preço (igual à main)."""
+    def card(extra):
+        price = {"lowPrice": 90.0, "midPrice": 105.0, "highPrice": 200.0, "marketPrice": 100.0, "directLowPrice": 95.0, **extra}
+        return tcgdex_client._adapt_card({"name": "Eevee", "localId": "074", "rarity": "Rare", "pricing": {"tcgplayer": {
+            "updated": "2026-12-24", "unit": "USD", "normal": price, reverse: price}}})
+    product, prices = card({"productId": 7})
+    index = TcgIndex()
+    index.add_group(1, PRE, "X", [product], prices)
+    deal = scan(index, next(iter(_offers(("Secret",), NM, False))), NM)
+    assert deal.status == "OK" and [f[:7] for f in deal.finishes] == ["Normal", "Reverse"], deal.review_reasons
+    assert card({}) is None
+
+
+def test_mirror_no_nome_da_carta_nao_e_versao(scan):
+    """"Silver Mirror" é o nome da carta; "Silver Mirror - Mirror Foil" diz uma versão."""
+    index = _index(["Silver Mirror"], ("Holofoil",))
+    for terms, clean in ((("Secret",), True), (("Mirror",), False)):
+        L = next(iter(_offers(terms, NM, False)))
+        L.raw_name = "Silver Mirror"
+        assert ("Mirror não diz qual é a versão" not in scan(index, L, NM).review_reasons) is clean

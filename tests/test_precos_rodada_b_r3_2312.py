@@ -173,4 +173,4 @@ def test_grading_below_cost_stays_out(monkeypatch, tmp_path):
     """Vizinho bom: com referência, a conta que não fecha continua fora (critério econômico)."""
     _site(monkeypatch, *["Eevee 074/131 PSA 10"] * 4)
     sc, deal, L = _process(tmp_path, {"Eevee": 80.0}, price=99.0, grading_mode=True)
-    assert deal is None and sc.stats["grading_top_below_cost"] == 1 and L.url not in sc.reporter.unpriced
+    assert (deal is None or deal.below_cut) and sc.stats["grading_top_below_cost"] == 1 and L.url not in sc.reporter.unpriced

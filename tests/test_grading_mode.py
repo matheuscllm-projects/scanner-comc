@@ -316,7 +316,7 @@ def _listing(price=3.88, cond="NM", qty=16):
 def test_pipeline_grading_candidate_without_price_floor(monkeypatch, index):
     seen = {}
 
-    def fake_snapshot(name, number, set_label, grades, cache_dir=None, variants=frozenset()):
+    def fake_snapshot(name, number, set_label, grades, cache_dir=None, variants=frozenset(), plain=False):
         seen.update(name=name, grades=[g.key for g in grades], variants=variants)
         return _snap()
 
@@ -458,7 +458,7 @@ def test_below_the_rule_keeps_the_numbers_but_leaves_the_ranking(tmp_path, top_n
     for row in rows:
         status, reasons = gm.classify_grading_row(row)
         row = {**row, "status": status, "review_reasons": " · ".join(reasons)}
-        deals.append(SimpleNamespace(status=status, listing=SimpleNamespace(url=row["card_number"]), as_row=lambda r=without_calc(row) if status == "MATCH_REVIEW" else row: r))
+        deals.append(SimpleNamespace(status=status, listing=SimpleNamespace(offer_id=row["card_number"]), as_row=lambda r=without_calc(row) if status == "MATCH_REVIEW" else row: r))
     assert [d.status for d in deals] == ["ABAIXO_DA_REGUA", "MATCH_REVIEW", "OK", "OK"]
     printed = Reporter(_settings(results_dir=tmp_path, top_n=top_n)).flush(deals, "g")
     saved = json.loads((tmp_path / "comc_deals_g_latest.json").read_text(encoding="utf-8"))

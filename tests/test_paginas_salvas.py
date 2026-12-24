@@ -313,7 +313,7 @@ def test_without_the_flag_nothing_changes(tmp_path):
     s = load_settings(env_file=Path("/nonexistent.env"))
     s.results_dir = tmp_path
     sc = pl.Scanner(s)
-    assert sc.saved_pages is None and "pages" not in sc._pc_source(_listing("Mew", "1", 1.0))
+    assert sc.saved_pages is None and "pages" not in sc._pc_source(pl.SimpleNamespace(listing=_listing("Mew", "1", 1.0), finishes=()))
 
 
 def test_delivery_says_prices_were_missing():

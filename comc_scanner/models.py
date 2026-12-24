@@ -1,7 +1,9 @@
 """Data models shared across the scanner."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
+from urllib.parse import unquote
 
 from .ranking import UNRANKED, compute_metrics
 
@@ -107,6 +109,13 @@ class ComcListing:
     variation: str = ""    # versão especial da MESMA carta: "Pokemon League", "#49.2" (vazio = comum)
     language: str = ""     # en/ja/ko/zh/...; inferred when absent in source markup
 
+    @property
+    def offer_id(self) -> str:
+        """Identidade da OFERTA: o endereço, numa grafia só (relativo ou completo, %C3%A9 ou %c3%a9, maiúscula, barra final).
+        O ``item_id`` é da CARTA: a solta, a PSA 10 e a PSA 9 têm o mesmo. Parâmetro ("?…") nunca apareceu e fica como está."""
+        path = re.sub(r"^https?://(?:www\.)?comc\.com(?=/)", "", unquote(self.url or "").casefold()).rstrip("/")
+        return f"https://www.comc.com{path}" if path.startswith("/") else path or self.item_id or ""
+
 
 @dataclass(slots=True)
 class Deal:
@@ -149,6 +158,7 @@ class Deal:
     # Mirror, promo, acabamento sem preço próprio ou mais de um possível, versão mais cara → MATCH_REVIEW em qualquer fonte.
     version_doubts: tuple[str, ...] = ()
     finishes: tuple[str, ...] = ()   # acabamentos que o catálogo lista para a carta, com ou sem preço no dia
+    below_cut: bool = False       # não passou no corte de preço: só serve para a dúvida vencer outra leitura da mesma oferta
     status: str = STATUS_OK       # OK | MATCH_REVIEW (match/preço não confiável o bastante)
     review_reasons: tuple[str, ...] = ()
     # Modo grading (2026-11-16): a conta de graduar esta listagem
