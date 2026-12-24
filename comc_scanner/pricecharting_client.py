@@ -375,8 +375,13 @@ _OTHER_CARD_RE = re.compile(
     r"|iron\s+(?:treads|moth|hands|jugulis|thorns|bundle|valiant|leaves|boulder|crown))\b", re.I)
 
 
-# Nomes de treinador que são palavra comum: só valem como dono quando abrem o título ("Red Master Ball PSA 10").
-_COMMON_OWNER_RE = re.compile(r"\W*(red|blue|green|n|may|will|rose|rosa|clay|opal|grant|hop|lance|mars|spark|mary)\b", re.I)
+# Nomes de treinador que são palavra comum: só valem como dono quando abrem o título ("Red Master Ball PSA 10", "2024 Pokemon Red…").
+_COMMON_OWNER_RE = re.compile(r"\W*(?:(?:(?:19|20)\d\d|pok[eé]mon|tcg|cards?)\W+)*(red|blue|green|n|may|will|rose|rosa|clay|opal|grant|hop|lance|mars|spark|mary)\b", re.I)
+
+
+def _plain(text: str) -> str:
+    """O texto sem acento: "Pokémon" = "Pokemon"."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(c))
 
 
 def _own_balls(card_name) -> list[re.Pattern[str]]:
@@ -395,8 +400,7 @@ def other_card_ball(offer_name: str, card_name, set_name: str | None = None) -> 
     Ball" ou "Master Ball Eevee" × "Master Ball". Na oferta, qualquer palavra a mais conta. ``set_name`` = o texto é um
     título de venda desse set: o vendedor escreve de tudo ("GEM MT", "Low Pop"), então só conta nome de carta."""
     def words(text: str) -> set[str]:
-        plain = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
-        return set(re.findall(r"[^\W\d_]+", re.sub(r"['’]", "", plain).lower()))
+        return set(re.findall(r"[^\W\d_]+", re.sub(r"['’]", "", _plain(text)).lower()))
     for rx in _own_balls(card_name):
         ball = rx.search(offer_name or "")
         if ball:
@@ -409,7 +413,7 @@ def other_card_ball(offer_name: str, card_name, set_name: str | None = None) -> 
             before = offer_name[:ball.start()]
             owner = re.search(r"\w+['’]s\s*$", before) or _COMMON_OWNER_RE.match(before)     # "Misty's", "Red Master Ball"
             return bool((extra - words(set_name)) & (POKEMON_NAMES | TRAINER_NAMES | _BALL_OWNERS)
-                        or _OTHER_CARD_RE.search(rest) or (owner and words(owner[0]) & extra))
+                        or _OTHER_CARD_RE.search(rest) or (owner and words(owner[owner.lastindex or 0]) & extra))
     return False
 
 
@@ -464,7 +468,7 @@ _VARIANT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("prerelease", re.compile(r"\bpre[\s-]?release\b", re.I)),
     ("cosmos", re.compile(r"\bcosmos\b", re.I)),
     ("error", re.compile(r"\b(?:error|err|misprint(?:ed)?)\b", re.I)),
-    ("signed", re.compile(r"\b(?:signed|autographed?)\b", re.I)),
+    ("signed", re.compile(r"\b(?:signed|autograph(?:ed|s)?)\b", re.I)),
     ("promo", re.compile(r"\bpromos?\b", re.I)),  # "Black Star Promos" (set) = "Promo" (título)
     # Produtos NÃO comparáveis com a carta normal (ruído real: "2021 Celebrations Metal
     # UPC PSA 8" na página do Charizard 4/102): reimpressão Classic Collection/Celebrations,
@@ -482,22 +486,23 @@ RARITY_RE = re.compile(
     r"|\b(?:full|special|alternate|alt)\s+art\b|\btrainer gallery\b|\b(?:un)?common\b", re.I)
 # Impressão que muda o preço e não tem token em ``variant_tokens``.
 _PRINT_RE = {tok: re.compile(rf"\b(?<!no )(?<!non )(?<!non-){rx}\b", re.I) for tok, rx in (
-    ("stamped", r"stamp(?:ed)?"), ("Pokemon League", r"(?:pok[eé]mon )?league"), ("championship", "championships?"), ("winner", "winner"),
-    ("Pokemon Center", r"pok[eé]mon center"), ("Prize Pack", "prize pack"), ("snowflake", "snowflake"), ("cracked ice", "cracked ice"),
-    ("red cheeks", "red cheeks"), ("yellow cheeks", "yellow cheeks"), ("Toys R Us", r"toys?\W*r\W*us"),
-    ("4th print", r"(?:4th|fourth)\W+(?:4th\W+)?print(?:ing)?"))}
+    ("stamped", r"stamp(?:ed)?"), ("Pokemon League", r"(?:pokemon )?league"), ("championship", "championships?"), ("winner", "winner"),
+    ("Pokemon Center", "pokemon center"), ("Prize Pack", r"prize\W*pack"), ("snowflake", r"snow\W*flake"), ("cracked ice", r"cracked\W*ice"),
+    ("red cheeks", "red cheeks"), ("Toys R Us", r"toys?\W*r\W*us"),
+    ("4th print", r"(?:4th|fourth)\W+(?:4th\W+)?print(?:ing)?"), ("sketch", "sketch(?:ed)?"),
+    ("printing error", r"mis\W?cuts?|mis\W?prints?|crimp(?:ed)?|ink\W+(?:error|smear)|double\W+print(?:ed)?"))}
 
 
 def print_tokens(text: str) -> set[str]:
     """Carimbo, liga, campeonato… citados. "Staff Stamp" = "(Staff)": o token de staff/prerelease já o confere."""
-    found = {t for t, rx in _PRINT_RE.items() if rx.search(text or "")}
+    found = {t for t, rx in _PRINT_RE.items() if rx.search(_plain(text))}
     return found - {"stamped"} if variant_tokens(text) & {"staff", "prerelease"} else found
 
 
 def beyond_name(text: str, card_name) -> str:
-    """O texto sem o nome da carta: em "Unfair Stamp" e "Pokemon League Headquarters", "Stamp" e "League" são o nome."""
-    words = re.findall(r"\w+", clean_card_name(card_name))
-    return re.sub(r"\b" + r"\W+".join(words) + r"\b", " | ", text or "", flags=re.I) if words else text or ""
+    """O texto sem acento e sem o nome da carta: em "Unfair Stamp" e "Pokemon League Headquarters", "Stamp" e "League" são o nome."""
+    text, words = _plain(text), re.findall(r"\w+", _plain(clean_card_name(card_name)))
+    return re.sub(r"\b" + r"\W+".join(words) + r"\b", " | ", text, flags=re.I) if words else text
 
 
 def extra_prints(text: str, card_name, set_name="") -> set[str]:

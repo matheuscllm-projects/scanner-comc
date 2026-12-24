@@ -18,9 +18,13 @@
   para conferir. Set, número, ano e raridade não contam.
 - **Venda de outra impressão** (Stamped, Pokemon League, Prize Pack, Snowflake, Toys R Us, 4th Print…) sai da mediana quando o
   produto não diz o mesmo. A lista é `_PRINT_RE`, em `pricecharting_client.py`; impressão nova: acrescentar lá.
+- **Erro de impressão e desenho:** venda "Miscut", "Misprint", "Crimped", "Double Print" ou "Sketch" sai da mediana. "Cracked-Ice",
+  "Snow Flake" e "PrizePack" são lidos como as grafias comuns, e "Autograph" como "Autographed".
+- **"Yellow Cheeks"** é o Pikachu comum do Base Set: a venda volta à mediana. Na oferta, continua indo para conferir.
+- **Acento:** "Pokémon Center Lady" e "Pokemon Center Lady" são o mesmo nome.
 - **"Masterball" e "Master Ball"** escolhem o mesmo produto.
 - **Trainer com nome de bola:** "Super Rare" e "1st Edition" na frente não são outra carta. "Red Master Ball", "N Master Ball" e
-  "May Master Ball" são, quando o nome abre o título da venda.
+  "May Master Ball" são, quando o nome abre o título da venda, também depois do ano ("2024 Pokemon Red Master Ball").
 
 ## Sem versão — 2026-12-24 — versão da carta conferida também em LP e slab
 
