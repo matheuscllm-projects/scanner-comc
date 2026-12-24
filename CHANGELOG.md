@@ -6,7 +6,9 @@
   spread** (no modo grading, sem pontos, retorno, empate nem valor esperado) e fica fora do ranking, do Top N, dos totais e do
   `--sensitivity`. Ela aparece só em "A conferir", na ordem da coleta, com os dois preços, os dois links e o motivo.
 - O topo da lista conta as linhas por motivo; com mais de um, a linha conta só no primeiro.
-- **JSON:** as linhas a conferir saíram de `deals` para `review`; `count` conta só as OK. **CSV:** vêm depois das OK, com o status e
+- **Régua não é dúvida:** no modo grading, a linha cujo único motivo é `VE<0` sai como `ABAIXO_DA_REGUA`, com a conta à vista, numa
+  lista própria, fora do ranking, do Top N e dos totais. Com qualquer dúvida junto, vai para "A conferir".
+- **JSON:** as linhas a conferir saíram de `deals` para `review` (e as abaixo da régua para `below_rule`); `count` conta só as OK. **CSV:** vêm depois das OK, com o status e
   sem margem. JSON antigo é lido do mesmo jeito.
 - Nenhuma trava mudou: as mesmas ofertas são marcadas. Só mudou o destino delas.
 

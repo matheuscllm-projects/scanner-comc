@@ -38,7 +38,7 @@ from pathlib import Path
 
 from .config import Settings
 from .grading_mode import MARKET_OVER_MID_MAX, classify_grading_row, grading_row_notes, is_grading_row
-from .models import STATUS_OK, STATUS_REVIEW, Deal, stored_review
+from .models import STATUS_BELOW_RULE, STATUS_OK, STATUS_REVIEW, Deal, stored_review
 from .ranking import sort_rows
 
 log = logging.getLogger("comc_scanner.reporter")
@@ -135,6 +135,7 @@ FUNNEL_LABELS = [
     ("raw_plausibility_missing", "Raw aprovadas sem ≥3 vendas de carta solta para plausibilidade"),
     ("raw_plausibility_error", "Raw aprovadas com ERRO na fonte PriceCharting na plausibilidade"),
     ("ok", "Aprovadas OK (antes da dedupe)"),
+    ("below_rule", "Só abaixo da régua (antes da dedupe)"),
     ("review", "A conferir, fora do cálculo (antes da dedupe)"),
     ("low_confidence", "Balde low-confidence (antes da dedupe)"),
     ("dedup_dropped", "Duplicadas removidas (mesma listagem vista mais de uma vez)"),
@@ -460,6 +461,9 @@ def render_grading_table(rows: list[dict], trust: float = TRUST_CONFIDENCE) -> s
     return "\n".join(lines)
 
 
+BELOW_RULE_TITLE = "Só abaixo da régua (carta e preços certos; fora do ranking e dos totais)"
+
+
 def review_intro(rows: list[dict], trust: float = TRUST_CONFIDENCE,
                  extreme_pct: int = EXTREME_DISCOUNT_PERCENT) -> str:
     """Topo da lista "A conferir": quantas linhas por motivo. Com mais de um motivo, a linha conta só no primeiro."""
@@ -478,14 +482,16 @@ def render_markdown(deals: list[Deal], label: str, top_n: int,
     def table(rows: list[dict]) -> str:
         return render_grading_table(rows, trust) if grading else render_rows_table(rows, trust, extreme_pct)
 
-    ok, review = [], []
+    by_status: dict[str, list[dict]] = {STATUS_OK: [], STATUS_BELOW_RULE: [], STATUS_REVIEW: []}
     for r in all_rows:
-        status, _ = classify_grading_row(r, trust=trust) if grading else classify_row(r, trust, extreme_pct)
-        (ok if status == STATUS_OK else review).append(r)
-    rows = sort_rows(ok)[:top_n or None]
+        by_status[(classify_grading_row(r, trust=trust) if grading else classify_row(r, trust, extreme_pct))[0]].append(r)
+    review = by_status[STATUS_REVIEW]
+    rows = sort_rows(by_status[STATUS_OK])[:top_n or None]
     title = (f"### COMC grading — {label} — {len(rows)} candidatas (pontos → retorno esperado → spread da nota máxima)"
              if grading else f"### COMC deals — {label} — top {len(rows)} (ROI bruto → desconto → spread)")
     lines = [title, "", table(rows) if rows else "_(nenhum deal acima do limiar ainda)_"]
+    if by_status[STATUS_BELOW_RULE]:
+        lines += ["", f"### {BELOW_RULE_TITLE} — {len(by_status[STATUS_BELOW_RULE])}", "", table(by_status[STATUS_BELOW_RULE])]
     if review:
         lines += ["", f"### A conferir (fora do cálculo de arbitragem) — {len(review)}", "",
                   review_intro(review, trust, extreme_pct), "", table(review)]
@@ -533,14 +539,15 @@ class Reporter:
     def flush(self, deals: list[Deal], label: str, low_confidence: list[Deal] | None = None,
               stats: dict | None = None) -> str:
         """Write latest + timestamped CSV/JSON and print the markdown table."""
-        rows = sort_rows([d.as_row() for d in deals if d.status != STATUS_REVIEW])[: self.settings.top_n or None]
+        rows = sort_rows([d.as_row() for d in deals if d.status == STATUS_OK])[: self.settings.top_n or None]
         rows = [{"rank": i, **r} for i, r in enumerate(rows, 1)]
-        review = [{"rank": None, **d.as_row()} for d in deals if d.status == STATUS_REVIEW]   # na ordem da coleta, fora do Top N
+        # Fora do Top N, na ordem da coleta: só abaixo da régua (com a conta) e a conferir (sem a conta).
+        below, review = ([{"rank": None, **d.as_row()} for d in deals if d.status == s] for s in (STATUS_BELOW_RULE, STATUS_REVIEW))
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         rdir = self.settings.results_dir
 
-        self._write_csv(rows + review, rdir / f"comc_deals_{label}_latest.csv")
-        self._write_csv(rows + review, rdir / f"comc_deals_{label}_{stamp}.csv")
+        self._write_csv(rows + below + review, rdir / f"comc_deals_{label}_latest.csv")
+        self._write_csv(rows + below + review, rdir / f"comc_deals_{label}_{stamp}.csv")
         payload = {
             "scope": label,
             "generated_utc": stamp,
@@ -561,6 +568,7 @@ class Reporter:
             "count": len(rows),
             "funnel": dict(stats or {}),
             "deals": rows,
+            "below_rule": below,
             "review": review,
             "unpriced_review": list(self.unpriced.values()),
             "coverage": self.coverage,

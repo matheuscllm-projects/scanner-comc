@@ -245,7 +245,6 @@ def test_clean_row_is_ok():
     ({"grading_top_n_sales": 2}, "vendas<3(n=2)"),
     ({"grading_pop_issue": "censo n/d"}, "censo: censo n/d"),
     ({"grading_census_note": "censo-CGC-aproximado"}, "censo-CGC-aproximado"),
-    ({"grading_ev": -4.2}, "VE<0"),
     ({"grading_ev_roi_pct": 300.0}, "retorno-extremo(≥300%)"),
 ])
 def test_review_reasons(over, reason):
@@ -431,18 +430,50 @@ def _payload(rows, **over):
 
 def test_summary_grading_delivery_has_two_buckets_and_the_assumptions():
     rows = [_row(card_number="Charmander 9/108"),
-            _row(card_number="Machoke 58/108", grading_ev=-3.0, grading_ev_roi_pct=-4.8)]
+            _row(card_number="Machoke 58/108", grading_ev=-3.0, grading_ev_roi_pct=-4.8, grading_top_n_sales=1)]
     md = comc_summary.build_markdown(_payload(rows), group=9)
     ok_part, review_part = md.split(comc_summary.REVIEW_TITLE)
     assert comc_summary.GRADING_OK_TITLE in ok_part
     assert "Charmander 9/108" in ok_part and "Machoke 58/108" in review_part
     machoke = [c.strip() for c in next(ln for ln in review_part.splitlines() if "Machoke" in ln).split("|")]
-    assert machoke[2] == machoke[3] == "—" and "> Por motivo (o primeiro de cada linha): VE<0: 1" in review_part
+    assert machoke[2] == machoke[3] == "—" and "> Por motivo (o primeiro de cada linha): vendas<3: 1" in review_part
     assert "Rota: PSA 10 (2ª nota: PSA 9) · custo de graduar: US$59.0" in md
     assert "teto COMC: US$100.0 · piso: US$sem piso" in md
     assert "Grading: nem a nota máxima paga o custo total (COMC + graduar): 120" in md
     assert "não é recomendação de compra" in md and "HISTÓRICA" in md
     assert "Desconto mínimo" not in md          # cabeçalho da arbitragem não vaza
+
+
+@pytest.mark.parametrize("top_n", [0, 1])
+def test_below_the_rule_keeps_the_numbers_but_leaves_the_ranking(tmp_path, top_n):
+    """VE<0 sozinho não é dúvida: a linha mostra a conta, fora do ranking, do Top N e da contagem. Com dúvida junto, sai da conta."""
+    from types import SimpleNamespace
+
+    from comc_scanner.models import without_calc
+    from comc_scanner.reporter import Reporter
+    rows = [_row(card_number="Rule 1/1", grading_ev=-3.0, grading_ev_roi_pct=-4.8, grading_score=99),
+            _row(card_number="Doubt 2/2", grading_ev=-3.0, grading_ev_roi_pct=-4.8, grading_score=98, grading_top_n_sales=1),
+            _row(card_number="Low 3/3", grading_score=10), _row(card_number="High 4/4", grading_score=50)]
+    deals = []
+    for row in rows:
+        status, reasons = gm.classify_grading_row(row)
+        row = {**row, "status": status, "review_reasons": " · ".join(reasons)}
+        deals.append(SimpleNamespace(status=status, as_row=lambda r=without_calc(row) if status == "MATCH_REVIEW" else row: r))
+    assert [d.status for d in deals] == ["ABAIXO_DA_REGUA", "MATCH_REVIEW", "OK", "OK"]
+    printed = Reporter(_settings(results_dir=tmp_path, top_n=top_n)).flush(deals, "g")
+    saved = json.loads((tmp_path / "comc_deals_g_latest.json").read_text(encoding="utf-8"))
+    names = lambda key: [r["card_number"] for r in saved[key]]  # noqa: E731
+    assert names("deals") == ["High 4/4", "Low 3/3"][:top_n or None] and saved["count"] == len(names("deals"))
+    assert names("below_rule") == ["Rule 1/1"] and names("review") == ["Doubt 2/2"]
+    assert saved["below_rule"][0]["grading_ev_roi_pct"] == -4.8 and saved["below_rule"][0]["rank"] is None
+    assert saved["review"][0]["grading_ev_roi_pct"] is None
+    delivery = comc_summary.build_markdown({**_payload([]), **saved, "mode": "grading"})
+    assert f"OK: {len(names('deals'))} · Só abaixo da régua: 1 · A conferir, fora do cálculo: 1" in delivery
+    for text in (printed, delivery):
+        ranking, rest = text.split("Só abaixo da régua (")
+        below, review = rest.split("A conferir (fora do cálculo")
+        assert "High 4/4" in ranking and "Rule 1/1" not in ranking and "Doubt 2/2" not in ranking
+        assert "| 99 | -4.8 |" in below and "VE<0" in below and "| — | — |" in review and "Doubt 2/2" in review
 
 
 def test_grading_table_shows_nd_never_a_made_up_zero():

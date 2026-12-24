@@ -133,7 +133,8 @@ COMC (só a passada de cartas soltas, condição NM exata)
 - **Status**: `OK` = carta identificada (confiança ≥ 0.90), valor cru `market`, nota
   máxima com ≥3 vendas, censo utilizável e valor esperado ≥ 0. `MATCH_REVIEW` (a conferir: sem pontos, retorno, empate nem ranking) com
   motivo: `confiança<x`, `cru:mid|low`, `cru:market÷médio(m)`, `vendas<3(n=…)`, `censo: <motivo>`,
-  `censo-CGC-aproximado`, `VE<0`, `retorno-extremo(≥300%)`. Notas que não mudam o
+  `censo-CGC-aproximado`, `retorno-extremo(≥300%)`. `VE<0` sozinho não é dúvida: a linha sai
+  `ABAIXO_DA_REGUA`, com a conta à vista, em lista própria, fora do ranking, do Top N e dos totais. Notas que não mudam o
   status: `baixa-liquidez(365d)`, `2ª-nota-sem-ref`.
 - **Limites declarados na entrega (não esconder):** a taxa do censo é HISTÓRICA (quem
   gradua escolhe as melhores cópias — não é a chance desta cópia; a conferência do

@@ -29,10 +29,10 @@ import sys
 from pathlib import Path
 
 from comc_scanner import groups
-from comc_scanner.models import STATUS_OK, STATUS_REVIEW, without_calc
+from comc_scanner.models import STATUS_BELOW_RULE, STATUS_OK, STATUS_REVIEW, without_calc
 from comc_scanner.ranking import sort_rows
 from comc_scanner.grading_mode import classify_grading_row, plan_for
-from comc_scanner.reporter import (EXTREME_DISCOUNT_PERCENT, TRUST_CONFIDENCE, classify_row,
+from comc_scanner.reporter import (BELOW_RULE_TITLE, EXTREME_DISCOUNT_PERCENT, TRUST_CONFIDENCE, classify_row,
                                    funnel_lines, render_grading_table, render_rows_table, review_intro)
 
 CLEAN_TITLE = "## 🟢 Oportunidades OK (match confiável + preço de referência real)"
@@ -58,17 +58,19 @@ def _extreme(payload: dict) -> int:
         return EXTREME_DISCOUNT_PERCENT
 
 
-def _split(payload: dict, classify) -> tuple[list[dict], list[dict], int]:
+def _split(payload: dict, classify) -> tuple[list[dict], list[dict], list[dict], int]:
+    """(ok em ranking, só abaixo da régua, a conferir sem a conta, n_low_confidence)."""
     low_conf = list(payload.get("low_confidence") or [])
     ok: list[dict] = []
+    below: list[dict] = []
     review: list[dict] = []
-    for row in [*(payload.get("deals") or []), *(payload.get("review") or []), *low_conf]:
+    for row in [*(payload.get("deals") or []), *(payload.get("below_rule") or []), *(payload.get("review") or []), *low_conf]:
         status, reasons = classify(row)
-        if status == STATUS_OK and not any(row is r for r in low_conf):
-            ok.append(row)
+        if status != STATUS_REVIEW and not any(row is r for r in low_conf):
+            (ok if status == STATUS_OK else below).append(row)
         else:   # JSON antigo ainda traz a margem: sai aqui, com o motivo gravado
             review.append({**without_calc(row), "status": STATUS_REVIEW, "review_reasons": " · ".join(reasons or ["confiança baixa"])})
-    return sort_rows(ok), review, len(low_conf)
+    return sort_rows(ok), below, review, len(low_conf)
 
 
 def split_buckets(payload: dict) -> tuple[list[dict], list[dict], int]:
@@ -76,7 +78,8 @@ def split_buckets(payload: dict) -> tuple[list[dict], list[dict], int]:
     `trust_confidence` do run), na ordem do ranking; todo o resto (MATCH_REVIEW + balde low_confidence)
     vai para "A conferir", sem margem e na ordem do arquivo — nunca é dropado."""
     trust, extreme = _trust(payload), _extreme(payload)
-    return _split(payload, lambda row: classify_row(row, trust=trust, extreme_pct=extreme))
+    ok, _below, review, n_low = _split(payload, lambda row: classify_row(row, trust=trust, extreme_pct=extreme))
+    return ok, review, n_low        # na arbitragem todo motivo é dúvida; "abaixo da régua" só existe no modo grading
 
 
 def _section(title: str, rows: list[dict], trust: float,
@@ -194,8 +197,8 @@ def is_grading_payload(payload: dict) -> bool:
     return str(payload.get("mode") or "") == "grading"
 
 
-def split_grading_buckets(payload: dict) -> tuple[list[dict], list[dict], int]:
-    """(ok, a conferir, n_low_confidence) do modo grading, pela mesma regra do scan
+def split_grading_buckets(payload: dict) -> tuple[list[dict], list[dict], list[dict], int]:
+    """(ok, só abaixo da régua, a conferir, n_low_confidence) do modo grading, pela mesma regra do scan
     (`classify_grading_row` com o `trust_confidence` do run). Nada é dropado."""
     trust = _trust(payload)
     return _split(payload, lambda row: classify_grading_row(row, trust=trust))
@@ -207,9 +210,9 @@ def _grading_section(title: str, rows: list[dict], trust: float) -> list[str]:
 
 
 def build_grading_markdown(payload: dict, group: int | None = None) -> str:
-    """Entrega do modo grading: cabeçalho (rota, custo, teto, funil), dois baldes
+    """Entrega do modo grading: cabeçalho (rota, custo, teto, funil), três listas
     (só o OK em ranking) e o rodapé com as hipóteses da conta. Sem recomendação de compra."""
-    ok, review, n_low = split_grading_buckets(payload)
+    ok, below, review, n_low = split_grading_buckets(payload)
     trust = _trust(payload)
     scope = payload.get("scope") or "?"
     grupo = f"grupo {group}" if group else f"escopo {scope}"
@@ -222,7 +225,8 @@ def build_grading_markdown(payload: dict, group: int | None = None) -> str:
         "# COMC → graduar: cartas soltas NM candidatas a grading — entrega do scan",
         "",
         f"- Snapshot: {payload.get('generated_utc', '?')} (UTC) · {grupo}",
-        f"- OK: {len(ok)} · A conferir, fora do cálculo: {len(review)} (sendo {n_low} do balde low-confidence)",
+        f"- OK: {len(ok)} · Só abaixo da régua: {len(below)} · A conferir, fora do cálculo: {len(review)} "
+        f"(sendo {n_low} do balde low-confidence)",
         f"- Rota: {plan.top.label} (2ª nota: {plan.second.label}) · custo de graduar: "
         f"US${cost} por carta · teto COMC: US${cap if cap else 'sem teto'} · piso: "
         f"US${floor if floor else 'sem piso'} · condição: NM · idiomas: "
@@ -235,6 +239,7 @@ def build_grading_markdown(payload: dict, group: int | None = None) -> str:
     header.extend(w for w in (_missing_pages_warning(payload), _top_n_warning(payload)) if w)
     header.append("")
     body = (_grading_section(GRADING_OK_TITLE, ok, trust)
+            + (_grading_section(f"## 🟡 {BELOW_RULE_TITLE}", below, trust) if below else [])
             + _grading_section(REVIEW_TITLE, review, trust)
             + _unpriced_section(payload, trust))
     coverage = payload.get("coverage") or {}

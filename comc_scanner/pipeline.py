@@ -37,7 +37,7 @@ from .iconic import match_iconic
 from .languages import detect_language, language_label
 from .margin import gross_margin
 from .matcher import match, pattern_issue, sales_page_issue
-from .models import STATUS_OK, STATUS_REVIEW, Deal
+from .models import STATUS_BELOW_RULE, STATUS_OK, STATUS_REVIEW, Deal
 from .normalize import normalize_set, set_aliases
 from .pricecharting_client import (PcError, PcPageNotSaved, graded_reference, grading_snapshot, has_pattern, page_words,
                                    product_page_url, raw_condition_reference, raw_plausibility,
@@ -97,9 +97,9 @@ class BestDeals:
         return False
 
     def qualifying(self) -> list[Deal]:
-        """As certas na ordem do ranking; depois as "a conferir", na ordem da coleta."""
-        review = [d for d in self.best.values() if d.status == STATUS_REVIEW]
-        return sorted((d for d in self.best.values() if d.status != STATUS_REVIEW), key=lambda d: sort_key(d.as_row())) + review
+        """As OK na ordem do ranking; depois as outras (abaixo da régua e "a conferir"), na ordem da coleta."""
+        rest = [d for d in self.best.values() if d.status != STATUS_OK]
+        return sorted((d for d in self.best.values() if d.status == STATUS_OK), key=lambda d: sort_key(d.as_row())) + rest
 
     def low_conf(self) -> list[Deal]:
         return list(self.low.values())
@@ -668,10 +668,10 @@ class Scanner:
     def _settle(self, deal: Deal, status: str, reasons: list[str], st: FunnelStats) -> Deal:
         """Grava o status da linha: é ele que as saídas leem para deixá-la dentro ou fora do cálculo."""
         low = deal.match_confidence < self.settings.min_match_confidence
-        if low and status == STATUS_OK:
-            status, reasons = STATUS_REVIEW, [f"confiança<{self.settings.min_match_confidence:.2f}"]
+        if low and status != STATUS_REVIEW:
+            status, reasons = STATUS_REVIEW, [f"confiança<{self.settings.min_match_confidence:.2f}", *reasons]
         deal.status, deal.review_reasons = status, tuple(reasons)
-        st.bump("low_confidence" if low else "ok" if status == STATUS_OK else "review")
+        st.bump("low_confidence" if low else {STATUS_OK: "ok", STATUS_BELOW_RULE: "below_rule"}.get(status, "review"))
         return deal
 
     def _is_lp(self, listing) -> bool:

@@ -339,10 +339,11 @@ def classify_grading_row(row: dict, trust: float = 0.90) -> tuple[str, list[str]
     - `censo: <motivo>`       — censo ausente, fino ou incoerente (sem taxa nem VE);
     - `censo-CGC-aproximado`  — o censo CGC não separa 9.5/Pristine;
     - `VE<0`                  — pela taxa histórica, o valor esperado não paga o custo
-                                (a cópia pode ser melhor que a média: conferir o scan);
+                                (a cópia pode ser melhor que a média: conferir o scan); sozinho não é
+                                dúvida: a linha sai ABAIXO_DA_REGUA, com a conta à vista;
     - `retorno-extremo(≥N%)`  — retorno esperado ≥ ``EXTREME_EV_ROI_PERCENT``: bom
                                 demais, conferir as vendas da nota máxima (nunca descartar)."""
-    from .models import STATUS_OK, STATUS_REVIEW, stored_review  # import tardio (evita ciclo)
+    from .models import STATUS_BELOW_RULE, STATUS_OK, STATUS_REVIEW, stored_review  # import tardio (evita ciclo)
 
     if stored := stored_review(row):
         return STATUS_REVIEW, stored
@@ -375,6 +376,8 @@ def classify_grading_row(row: dict, trust: float = 0.90) -> tuple[str, list[str]
     ev_roi = _num(row, "grading_ev_roi_pct")
     if ev_roi is not None and ev_roi >= EXTREME_EV_ROI_PERCENT:
         reasons.append(f"retorno-extremo(≥{int(EXTREME_EV_ROI_PERCENT)}%)")
+    if reasons == ["VE<0"]:       # carta e preços certos: a conta só não paga o custo
+        return STATUS_BELOW_RULE, reasons
     return (STATUS_REVIEW if reasons else STATUS_OK), reasons
 
 

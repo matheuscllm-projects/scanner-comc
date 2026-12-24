@@ -7,6 +7,7 @@ from .ranking import UNRANKED, compute_metrics
 
 STATUS_OK = "OK"
 STATUS_REVIEW = "MATCH_REVIEW"
+STATUS_BELOW_RULE = "ABAIXO_DA_REGUA"   # sem dúvida nenhuma, só não alcança o corte: margem à vista, fora do ranking e dos totais
 # "Na dúvida, excluir a oferta do cálculo de arbitragem" (Matheus, 24/12/2026): a linha em revisão sai sem estes campos.
 CALC_FIELDS = frozenset({
     "margin_pct", "roi_pct", "spread_abs", "profit_abs", "grading_breakeven_pct", "grading_spread_top",
