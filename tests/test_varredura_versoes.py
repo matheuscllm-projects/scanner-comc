@@ -331,6 +331,19 @@ def test_uma_porta_so_para_carta_solta_slab_lp_e_graduacao(extra, doubt):
     assert classify_row(row)[0] == "OK" and classify_row({**row, **doubt})[0] == "MATCH_REVIEW"
 
 
+@pytest.mark.parametrize("mode", ["", "grading"])
+def test_todo_aviso_do_arquivo_aparece_no_texto(mode):
+    """Aviso que está no CSV ou no JSON e some no markdown engana quem só lê o texto."""
+    from comc_scanner.reporter import render_grading_table, render_rows_table
+    row = {"confidence": 1.0, "price_field": "mid", "tcg_reference": 100.0, "comc_price": 50.0, "version_doubts": "Mirror não diz qual é a versão",
+           "card_variation": "staff só na oferta", "ref_variant_issue": "reverse só na oferta", "acquisition_review": "fotos pendentes; população não verificada",
+           "raw_check": "error", "ref_liquidity": "low", "grading_top_liquidity": "low", "grading_pop_issue": "censo n/d", "mode": mode}
+    text = (render_grading_table if mode else render_rows_table)([row])
+    for seen in ("Mirror não diz", "staff só na oferta", "reverse só na oferta", "população não verificada", "baixa-liquidez", "mid",
+                 *(("censo n/d",) if mode else ("sem-checagem-de-vendas",))):
+        assert seen in text, seen
+
+
 # --- liquidez não verificada --------------------------------------------------------------------------
 
 @pytest.mark.parametrize("check", ["error", "missing", "off"])

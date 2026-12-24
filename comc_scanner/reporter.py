@@ -417,6 +417,7 @@ _GRADING_COLS = [
     ("grading_ref", "Ref"),
     ("confidence", "Conf"),
     ("status", "Status"),
+    ("acquisition_review", "Revisão aquisição"),
     ("links", "Links"),
 ]
 
@@ -456,6 +457,7 @@ def render_grading_row_line(row: dict, rank: int, trust: float = TRUST_CONFIDENC
         f"≥{sales:g}" if row.get("grading_sales_source") == "amostra-180d" else f"{sales:g}")
     sub_type = str(row.get("sub_type") or "").strip()
     row["grading_type"] = " · ".join(p for p in (str(row.get("listing_type") or ""), sub_type) if p)
+    row["acquisition_review"] = row.get("acquisition_review") or "fotos/condição, vendedor e custos pendentes"
     row["grading_ref"] = f"PC {row.get('grading_top_ref_label') or ''}".strip()
     row["status"] = _grading_status_cell(row, trust)
     if row["status"].startswith(STATUS_REVIEW):
