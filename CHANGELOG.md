@@ -1,5 +1,15 @@
 # Changelog
 
+## Sem versão — 2026-12-24 — um leitor só para a versão da carta
+
+- **Descrição da oferta:** "Snowflake", "Red Cheeks", "Cracked Ice" ou outra palavra a mais escrita só na descrição manda a oferta
+  para conferir. Set, número, ano e raridade não contam.
+- **Venda de outra impressão** (Stamped, Pokemon League, Prize Pack, Snowflake, Toys R Us, 4th Print…) sai da mediana quando o
+  produto não diz o mesmo. A lista é `_PRINT_RE`, em `pricecharting_client.py`; impressão nova: acrescentar lá.
+- **"Masterball" e "Master Ball"** escolhem o mesmo produto.
+- **Trainer com nome de bola:** "Super Rare" e "1st Edition" na frente não são outra carta. "Red Master Ball", "N Master Ball" e
+  "May Master Ball" são, quando o nome abre o título da venda.
+
 ## Sem versão — 2026-12-24 — versão da carta conferida também em LP e slab
 
 - **Versão só no set da oferta** ("… - Base - Stamped", "- Pokemon League", "- Prize Pack") vai para conferir em NM, LP e slab.

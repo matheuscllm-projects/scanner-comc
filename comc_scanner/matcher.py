@@ -20,7 +20,8 @@ from .normalize import (
     NON_HOLO_RE, fuzzy_ratio, is_non_holo, normalize_name, parse_number, parse_set_total, subtype_hint,
 )
 from .pricecharting_client import (
-    clean_card_name, other_card_ball, pattern_tokens, strip_known_variants, variant_tokens,
+    RARITY_RE, beyond_name, clean_card_name, extra_prints, other_card_ball, pattern_tokens, print_tokens, spelled_out,
+    strip_known_variants, variant_tokens,
 )
 from .tcg_index import TcgIndex
 
@@ -35,21 +36,15 @@ _NAME_TIE = 3.0  # nomes a menos de 3 pontos do melhor são empate
 _GENERIC_QUALIFIERS = frozenset({"pattern", "mirror", "foil", "holo", "reverse"})
 # Sobras de uma variante já reconhecida ("Staff Stamp", "Black Star Promo", "Reverse Holofoil").
 _VARIANT_LEFTOVERS = frozenset({"edition", "ed", "holofoil", "card", "version", "print"})
-# Impressão que muda o preço e não tem token próprio: tem de estar nos dois lados ou em nenhum.
-_PRINT_RE = {"stamped": re.compile(r"\bstamp(?:ed)?\b", re.I), "league": re.compile(r"\bleague\b", re.I),
-             "championship": re.compile(r"\bchampionships?\b", re.I), "winner": re.compile(r"\bwinner\b", re.I),
-             "pokemon center": re.compile(r"\bpok[eé]mon center\b", re.I), "prize pack": re.compile(r"\bprize pack\b", re.I)}
 # Palavra de qualificador que descreve a própria carta (arte, raridade, dono do Supporter): não é outra impressão.
 _SAME_CARD_WORDS = frozenset({"full", "alternate", "alt", "art", "secret", "rare", "shiny", "prime",
                               "ghetsis", "giovanni", "cyrus", "lysandre"})
-# Raridade e arte por extenso dizem QUAL é a carta, não outra impressão; o carimbo ao lado continua contando.
-_RARITY_RE = re.compile(
-    r"\b(?:(?:special|illustration|ultra|super|hyper|mega|attack|double|secret|shiny|holo|art|amazing|rainbow|gold)\s+)*rare\b"
-    r"|\b(?:full|special|alternate|alt)\s+art\b|\btrainer gallery\b|\b(?:un)?common\b", re.I)
 # Etiqueta do slab: certificadora e nota ("CGC 8.5 NM/Mint+", "BGS 10 Black Label").
 _GRADE_RE = re.compile(
     r"\b(?:psa|cgc|bgs|bvg|sgc|tag|mnt|ace|beckett|\d+(?:\.\d+)?|gem|mint|nmnt|nm|mt|near|ex|excellent|vg|very|good|gd|g|fair|fr"
     r"|poor|pr|pristine|perfect|black label|authentic)\b", re.I)
+# Na descrição ("1999 Pokemon Jungle - [Base] #49.2"): ano, número e as palavras de toda página.
+_METADATA_RE = re.compile(r"#\s*\S+|\b(?:19|20)\d{2}\b|\b(?:tcg|base|set)\b", re.I)
 # A COMC escreve a versão depois do segmento "Base": "… - Jungle - [Base] - Pokemon League".
 _HINT_TAIL_RE = re.compile(r"\bBase\b\]?\s+-\s+(.+)$", re.I)
 _PRODUCT_QUAL_RE = re.compile(r"\([^)]*\)?|\[[^\]]*\]?")
@@ -127,12 +122,11 @@ def _pick_variant(
     não cita. Se ainda sobrar mais de um, a referência mais BARATA e ``ambíguo=True``."""
     scored = [(fuzzy_ratio(norm_name, normalize_name(c.product.name)), c) for c in cards]
     best = max(s for s, _ in scored)
-    said = set(normalize_name(_signal(listing)).split())
-    said |= {w for t in pattern_tokens(_signal(listing)) for w in t.split()}       # "Masterball" = "Master Ball"
+    said = _words(spelled_out(_signal(listing)))                  # "Masterball" = "Master Ball", na oferta e no produto
 
     def rank(card: TcgCard) -> int:
         quals = {t for q in _QUALIFIER_RE.findall(card.product.name)
-                 for t in normalize_name(q).split()
+                 for t in _words(spelled_out(q))
                  if not t.isdigit() and t not in _GENERIC_QUALIFIERS}
         return 1 if not quals else (2 if quals <= said else 0)
 
@@ -180,18 +174,8 @@ def _variant_issue(listing: ComcListing, card: TcgCard, sub_type: str) -> str:
     # O contrário só pede revisão: "Eevee" casada com o produto "Eevee (Staff)".
     out.extend(f"{t} só na referência"
                for t in sorted((variant_tokens(card.product.name) & _PRODUCT_VARIANTS) - said))
-    named, offer = _prints(card.product.name), _prints(_signal(listing))
-    in_set = {t for t, rx in _PRINT_RE.items() if rx.search(card.product.set_name)}
-    out.extend(f"{t} só na oferta" for t in sorted(offer - named - in_set))
-    out.extend(f"{t} só na referência" for t in sorted(named - offer - in_set))
     out.extend(filter(None, [pattern_issue(listing, card.product.name)]))
     return ", ".join(out)
-
-
-def _prints(text: str) -> set[str]:
-    """Carimbo, liga, campeonato… citados. "Staff Stamp" = "(Staff)": o token de staff/prerelease já o confere."""
-    found = {t for t, rx in _PRINT_RE.items() if rx.search(text)}
-    return found - {"stamped"} if variant_tokens(text) & {"staff", "prerelease"} else found
 
 
 def _words(text: str) -> set[str]:
@@ -201,24 +185,25 @@ def _words(text: str) -> set[str]:
 
 def _odd_words(text: str, product: TcgProduct) -> set[str]:
     """Palavras de um qualificador que podem ser outra impressão. Não são: variante com token próprio, padrão
-    especial, arte/raridade, letra solta ("Unown (A)") e o número da própria carta."""
+    especial, arte/raridade e o número da própria carta."""
     tokens = variant_tokens(text)
-    words = _words(NON_HOLO_RE.sub(" ", strip_known_variants(_RARITY_RE.sub(" ", text))))
-    words -= _GENERIC_QUALIFIERS | _VARIANT_LEFTOVERS | _SAME_CARD_WORDS | {"unlimited"}
+    words = _words(strip_known_variants(RARITY_RE.sub(" ", NON_HOLO_RE.sub(" ", text))))
+    words -= _GENERIC_QUALIFIERS | _VARIANT_LEFTOVERS | _SAME_CARD_WORDS | {"unlimited", "pokemon", "and"}
     if tokens & {"staff", "prerelease"}:
         words -= {"stamp", "stamped"}
     if "promo" in tokens:
         words -= {"black", "star"}
     own = {parse_number(product.number), parse_set_total(product.number)}
-    return {w for w in words if not (len(w) == 1 and w.isalpha()) and parse_number(w) not in own}
+    return {w for w in words if parse_number(w) not in own}
 
 
 def _offer_odd_words(listing: ComcListing, product: TcgProduct) -> set[str]:
-    """Versão sem carimbo conhecido ("Red Cheeks") no título, no fim do set ou na etiqueta sem a nota. Um campo por vez:
-    o "Staff" do nome "League Staff" não explica o "Stamped" do set."""
+    """Versão sem carimbo conhecido ("Red Cheeks") em cada campo da oferta, sem o que é metadado: a nota na etiqueta;
+    ano, set e número na descrição. Um campo por vez: o "Staff" do nome "League Staff" não explica o "Stamped" do set."""
     tail = _HINT_TAIL_RE.search(listing.set_hint or "")
-    fields = (listing.raw_name, tail.group(1) if tail else "", _GRADE_RE.sub(" ", listing.grade_label or ""))
-    return set().union(*(_odd_words(f, product) for f in fields))
+    fields = (listing.raw_name, listing.variation, tail.group(1) if tail else "", _GRADE_RE.sub(" ", listing.grade_label or ""))
+    about = _METADATA_RE.sub(" ", listing.description or "")
+    return set().union(*(_odd_words(f, product) for f in fields), _odd_words(about, product) - _words(listing.set_hint or ""))
 
 
 def _product_quals(product: TcgProduct) -> str:
@@ -234,21 +219,17 @@ def _variation_issue(listing: ComcListing, card: TcgCard) -> str:
     da oferta, ``listing.variation``, o fim do set ("… - Base - Pokemon League") e o carimbo em qualquer campo;
     do lado do produto, o que está entre parênteses ("Pikachu (Red Cheeks)")."""
     product = card.product
-    prints = _prints(_signal(listing)) - _prints(f"{product.name} {product.set_name}")
-    if variant_tokens(product.name) & {"staff", "prerelease"}:
-        prints.discard("stamped")
-    only_offer = prints | (_offer_odd_words(listing, product) - _words(f"{product.name} {product.set_name}"))
-    unnamed = _unnamed_variation(listing, card)
-    only_offer = {t for t in only_offer if not set(t.split()) <= _words(unnamed)}
+    prints = extra_prints(_signal(listing), product.name, product.set_name)
+    known = _words(f"{product.name} {product.set_name} {' '.join(prints)}")
+    only_offer = prints | (_offer_odd_words(listing, product) - known)
     quals = _product_quals(product)
     said = _signal(listing)
-    only_ref = variant_tokens(quals) - variant_tokens(said)
-    only_ref |= _odd_words(quals, product) - _words(said)
+    only_ref = (variant_tokens(quals) | print_tokens(beyond_name(product.name, product.name))) - variant_tokens(said) - print_tokens(
+        f"{said} {product.set_name}")
+    only_ref |= {w for w in _odd_words(quals, product) if len(w) > 1 or not w.isalpha()} - _words(f"{said} {' '.join(only_ref)}")
     if variant_tokens(said) & {"staff", "prerelease"}:
         only_ref -= {"stamp", "stamped"}
-    return ", ".join(filter(None, [
-        unnamed,
-        *(f"{t} só na oferta" for t in sorted(only_offer)), *(f"{t} só na referência" for t in sorted(only_ref))]))
+    return ", ".join([f"{t} só na oferta" for t in sorted(only_offer)] + [f"{t} só na referência" for t in sorted(only_ref)])
 
 
 def sales_page_issue(listing: ComcListing, product: TcgProduct, url: str) -> str:
@@ -256,27 +237,12 @@ def sales_page_issue(listing: ComcListing, product: TcgProduct, url: str) -> str
     dois nomeiam tem de estar no endereço da página que deu o preço. Staff, 1st e afins ficam fora: a venda já
     precisa repetir o token deles no título."""
     slug = _words(unquote(url or "").rsplit("/", 1)[-1])
-    words = _odd_words(_product_quals(product), product) | _offer_odd_words(listing, product)
+    words = {w for w in _odd_words(_product_quals(product), product) if len(w) > 1 or not w.isalpha()} | _offer_odd_words(listing, product)
     words -= _words(f"{clean_card_name(product.name)} {product.set_name}")
-    in_set = _prints(product.set_name) | _prints(clean_card_name(product.name))       # "Unfair Stamp" é o nome da carta
-    words |= {p for p in _prints(f"{_signal(listing)} {product.name}") - in_set if not set(p.split()) <= slug}
+    words |= {p for p in extra_prints(f"{_signal(listing)} | {product.name}", clean_card_name(product.name), product.set_name)
+              if not _words(p) - {"pokemon"} <= slug}
     missing = sorted(words - slug)
     return f"página de vendas sem {', '.join(missing)}" if missing else ""
-
-
-def _unnamed_variation(listing: ComcListing, card: TcgCard) -> str:
-    """Versão especial da oferta (``listing.variation``) que o produto não nomeia, ou "".
-    1st/staff/prerelease… e o padrão especial saem do texto: já são conferidos à parte
-    (``_variant_issue``). O que sobra ("Pokemon League") ainda precisa estar no produto."""
-    said = _words(strip_known_variants(_RARITY_RE.sub(" ", listing.variation))) - _GENERIC_QUALIFIERS
-    tokens = variant_tokens(listing.variation)
-    if tokens or pattern_tokens(listing.variation):
-        said -= _VARIANT_LEFTOVERS
-    if tokens & {"staff", "prerelease"}:
-        said -= {"stamp", "stamped"}
-    if "promo" in tokens:
-        said -= {"black", "star"}
-    return listing.variation if said - _words(card.product.name) else ""
 
 
 def _build_deal(

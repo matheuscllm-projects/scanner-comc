@@ -375,6 +375,10 @@ _OTHER_CARD_RE = re.compile(
     r"|iron\s+(?:treads|moth|hands|jugulis|thorns|bundle|valiant|leaves|boulder|crown))\b", re.I)
 
 
+# Nomes de treinador que são palavra comum: só valem como dono quando abrem o título ("Red Master Ball PSA 10").
+_COMMON_OWNER_RE = re.compile(r"\W*(red|blue|green|n|may|will|rose|rosa|clay|opal|grant|hop|lance|mars|spark|mary)\b", re.I)
+
+
 def _own_balls(card_name) -> list[re.Pattern[str]]:
     """Bola que é o nome INTEIRO da carta Trainer ("Nest Ball", "Rocket's Master Ball"); em
     "Eevee Master Ball" ela é o padrão. Colada em pattern/mirror/foil também é o padrão."""
@@ -399,9 +403,11 @@ def other_card_ball(offer_name: str, card_name, set_name: str | None = None) -> 
             rest = _split_patterns(offer_name[:ball.start()] + " | " + offer_name[ball.end():])[1]
             own = words(clean_card_name(card_name))
             if set_name is None:                                # qualificador entre parênteses é conferido à parte
-                return bool(words(re.sub(r"[(\[].*?[)\]]", " ", rest)) - own - _TITLE_WORDS)
+                rest = strip_known_variants(RARITY_RE.sub(" ", re.sub(r"[(\[].*?[)\]]", " ", rest)))
+                return bool(words(rest) - own - _TITLE_WORDS)
             extra = words(rest) - own                           # na venda, "Master Ball (Eevee)" é outra carta
-            owner = re.search(r"\w+['’]s\s*$", offer_name[:ball.start()])      # "Misty's Master Ball"
+            before = offer_name[:ball.start()]
+            owner = re.search(r"\w+['’]s\s*$", before) or _COMMON_OWNER_RE.match(before)     # "Misty's", "Red Master Ball"
             return bool((extra - words(set_name)) & (POKEMON_NAMES | TRAINER_NAMES | _BALL_OWNERS)
                         or _OTHER_CARD_RE.search(rest) or (owner and words(owner[0]) & extra))
     return False
@@ -468,6 +474,43 @@ _VARIANT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("jumbo", re.compile(r"\b(?:jumbo|oversized?)\b", re.I)),
     ("custom", re.compile(r"\b(?:custom|replica|proxy|reprints?|fake)\b", re.I)),
 )
+
+
+# Raridade e arte por extenso dizem QUAL é a carta, não outra impressão; o carimbo ao lado continua contando.
+RARITY_RE = re.compile(
+    r"\b(?:(?:special|illustration|ultra|super|hyper|mega|attack|double|secret|shiny|radiant|ace spec|holo|art|amazing|rainbow|gold)\s+)*rare\b"
+    r"|\b(?:full|special|alternate|alt)\s+art\b|\btrainer gallery\b|\b(?:un)?common\b", re.I)
+# Impressão que muda o preço e não tem token em ``variant_tokens``.
+_PRINT_RE = {tok: re.compile(rf"\b(?<!no )(?<!non )(?<!non-){rx}\b", re.I) for tok, rx in (
+    ("stamped", r"stamp(?:ed)?"), ("Pokemon League", r"(?:pok[eé]mon )?league"), ("championship", "championships?"), ("winner", "winner"),
+    ("Pokemon Center", r"pok[eé]mon center"), ("Prize Pack", "prize pack"), ("snowflake", "snowflake"), ("cracked ice", "cracked ice"),
+    ("red cheeks", "red cheeks"), ("yellow cheeks", "yellow cheeks"), ("Toys R Us", r"toys?\W*r\W*us"),
+    ("4th print", r"(?:4th|fourth)\W+(?:4th\W+)?print(?:ing)?"))}
+
+
+def print_tokens(text: str) -> set[str]:
+    """Carimbo, liga, campeonato… citados. "Staff Stamp" = "(Staff)": o token de staff/prerelease já o confere."""
+    found = {t for t, rx in _PRINT_RE.items() if rx.search(text or "")}
+    return found - {"stamped"} if variant_tokens(text) & {"staff", "prerelease"} else found
+
+
+def beyond_name(text: str, card_name) -> str:
+    """O texto sem o nome da carta: em "Unfair Stamp" e "Pokemon League Headquarters", "Stamp" e "League" são o nome."""
+    words = re.findall(r"\w+", clean_card_name(card_name))
+    return re.sub(r"\b" + r"\W+".join(words) + r"\b", " | ", text or "", flags=re.I) if words else text or ""
+
+
+def extra_prints(text: str, card_name, set_name="") -> set[str]:
+    """O leitor de impressões de qualquer texto (oferta ou venda): as que ele cita e o produto não tem."""
+    product = f"{beyond_name(str(card_name), card_name)} {set_name}"
+    extra = print_tokens(beyond_name(text, card_name)) - print_tokens(product)
+    return extra - {"stamped"} if variant_tokens(product) & {"staff", "prerelease"} else extra
+
+
+def spelled_out(text: str) -> str:
+    """O texto com cada padrão especial numa grafia só: "Masterball" vira "master ball"."""
+    found, rest = _split_patterns(text)
+    return " ".join([rest, *sorted(found)])
 
 
 def variant_tokens(text: str) -> frozenset[str]:
@@ -951,10 +994,11 @@ def has_pattern(card_name) -> bool:
 
 
 def _card_sales(page: str, card_name, set_label="") -> list[dict]:
-    """Vendas da página, sem as que citam um padrão além do nome da carta: "Eevee 074/131
-    Master Ball PSA 10" é o padrão, mesmo sem a palavra "pattern", também na página da Trainer "Master Ball"."""
+    """Vendas da página, sem as que citam um padrão ou carimbo que o produto não tem: "Eevee 074/131 Master Ball PSA 10"
+    é o padrão, mesmo sem a palavra "pattern", também na página da Trainer "Master Ball"; "Eevee Stamped" é outra impressão."""
     return [s for s in parse_sales(page) if not pattern_tokens(s["title"], card_name)
-            and not other_card_ball(s["title"], card_name, str(set_label or ""))]
+            and not other_card_ball(s["title"], card_name, str(set_label or ""))
+            and not extra_prints(s["title"], card_name, set_label or "")]
 
 
 def _product_path(card_name, number, set_label, cache_dir: str | None = None,

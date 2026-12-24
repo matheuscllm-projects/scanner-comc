@@ -415,7 +415,7 @@ def test_variation_number_matches_the_card_and_special_version_goes_to_review():
     d = matcher.match(league, _evs_index(), Settings(), context_set_key=ctx)
     assert d.product.product_id == 2
     status, reasons = classify_row(d.as_row())
-    assert status == "MATCH_REVIEW" and "versão-especial(Pokemon League)" in reasons
+    assert status == "MATCH_REVIEW" and "versão-especial(Pokemon League" in str(reasons)
     # slab também: a venda comparável não distingue o carimbo da liga
     row = {**d.as_row(), "ref_source": "pricecharting-sales", "listing_type": "PSA 10", "ref_n_sales": 5}
     assert classify_row(row)[0] == "MATCH_REVIEW"

@@ -321,3 +321,76 @@ def test_staff_in_the_card_name_does_not_hide_the_stamp(monkeypatch, tmp_path, k
     deal = _deal(monkeypatch, tmp_path, "League Staff", kind, condition, name="League Staff", slug="league-staff-74",
                  hint=f"{HINT} - Stamped")
     assert _flagged(deal)
+
+
+# --- 8. um leitor só de qualificadores: descrição da oferta e título da venda ------------------------
+
+DESC = "2025 Pokemon Scarlet & Violet - Prismatic Evolutions - [Base]"
+
+
+@pytest.mark.parametrize("qual", ["Snowflake", "Red Cheeks", "Cracked Ice", "Stamped", "Pokemon League", "Confetti"])
+@ALL
+def test_print_only_in_the_description_never_leaves_clean(monkeypatch, tmp_path, qual, kind, condition):
+    assert _flagged(_deal(monkeypatch, tmp_path, "Eevee", kind, condition, description=f"{DESC} - {qual} #074"))
+
+
+@pytest.mark.parametrize("desc", [f"{DESC} #074", f"{DESC} #074/131", f"{DESC} - Illustration Rare #074", "2025 Pokemon SV - Prismatic Evolutions #074.1",
+                                  f"{DESC} - Holo Foil #074"])
+@ALL
+def test_set_number_and_year_in_the_description_are_not_a_print(monkeypatch, tmp_path, desc, kind, condition):
+    deal = _deal(monkeypatch, tmp_path, "Eevee", kind, condition, description=desc)
+    assert deal is not None and not deal.card_variation and deal.status == "OK", deal.review_reasons
+
+
+@pytest.mark.parametrize("qual", ["Stamped", "Pokemon League", "Snowflake", "Prize Pack", "Winner", "Championship", "Pokemon Center", "Red Cheeks",
+                                  "Cracked Ice", "Toys R Us", "4th Print", "Fourth Printing"])
+def test_sale_of_another_print_leaves_the_median(monkeypatch, tmp_path, qual):
+    _site(monkeypatch, f"Eevee {qual} 074/131 PSA 10", "Eevee 074/131 PSA 10")
+    body = pc.fetch_page("page")
+    assert [s["title"] for s in pc._card_sales(body, "Eevee", PRE)] == ["Eevee 074/131 PSA 10"]
+    assert len(pc._card_sales(body, f"Eevee ({qual})", PRE)) == 2                       # o produto tem o qualificador
+    _site(monkeypatch, *[f"Eevee {qual} PSA 10"] * 4)
+    assert _process(tmp_path, {"Eevee": 80.0}, kind=pl.KIND_SLAB, price=50.0)[1] is None         # sem venda boa não há preço
+
+
+@pytest.mark.parametrize("card,title", [
+    ("Unfair Stamp", "Unfair Stamp 165 PSA 10"), ("Pokemon League Headquarters", "Pokemon League Headquarters Gym Heroes PSA 10"),
+    ("Eevee", "Pokemon Card Eevee 2025 Holo Rare NM English PSA 10 GEM MT TCG Low Pop"), ("Eevee", "Eevee non-stamped PSA 10"),
+    ("Eevee (Staff)", "Eevee Staff Stamped PSA 10")])
+def test_words_of_the_card_or_of_the_seller_keep_the_sale(monkeypatch, card, title):
+    _site(monkeypatch, title)
+    assert len(pc._card_sales(pc.fetch_page("page"), card, PRE)) == 1
+
+
+@ALL
+def test_print_beside_a_card_named_after_it_never_leaves_clean(monkeypatch, tmp_path, kind, condition):
+    deal = _deal(monkeypatch, tmp_path, "Pokemon League Headquarters", kind, condition, name="Pokemon League Headquarters",
+                 slug="pokemon-league-headquarters-74", hint=f"{HINT} - Pokemon League")
+    assert _flagged(deal)
+
+
+@pytest.mark.parametrize("product", ["Eevee (Masterball Pattern)", "Eevee (Master Ball Pattern)", "Eevee (Master-Ball Foil)"])
+@pytest.mark.parametrize("tail", ["Master Ball", "Masterball Mirror Foil"])
+def test_ball_spelling_of_the_product_does_not_matter(tmp_path, product, tail):
+    _, deal, _ = _process(tmp_path, {"Eevee": 5.0, product: 80.0}, hint=f"{HINT} - {tail}")
+    assert deal is not None and deal.product.name == product and not deal.card_variation
+
+
+@pytest.mark.parametrize("prefix", ["Super Rare", "1st Edition", "Radiant Rare", "ACE SPEC Rare", "Hyper Rare", "First Edition"])
+def test_rarity_or_edition_before_the_trainer_is_not_another_card(prefix):
+    assert not pc.other_card_ball(f"{prefix} - Master Ball", "Master Ball") and not pc.other_card_ball(f"{prefix} Poke Ball", "Poké Ball")
+    assert pc.other_card_ball(f"{prefix} - Eevee Master Ball", "Master Ball")
+
+
+@pytest.mark.parametrize("title,stays", [
+    ("Red Master Ball PSA 10", False), ("N Master Ball PSA 10", False), ("May Master Ball PSA 10", False), ("Blue's Master Ball PSA 10", False),
+    ("EX Fire Red Leaf Green Master Ball PSA 10", True), ("2024 Pokemon Master Ball Red Label PSA 10", True), ("Redemption Master Ball PSA 10", True)])
+def test_common_word_that_opens_the_sale_title_is_an_owner(monkeypatch, title, stays):
+    _site(monkeypatch, title, slug="master-ball-74")
+    assert bool(pc._card_sales(pc.fetch_page("page"), "Master Ball", PRE)) is stays
+
+
+@ALL
+def test_non_holo_rare_is_a_rarity(monkeypatch, tmp_path, kind, condition):
+    deal = _deal(monkeypatch, tmp_path, "Eevee", kind, condition, hint=f"{HINT} - Non-Holo Rare")
+    assert deal is not None and not deal.card_variation
