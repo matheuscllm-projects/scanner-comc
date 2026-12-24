@@ -509,7 +509,7 @@ def test_card_of_another_set_in_a_good_page_is_skipped(tmp_path, monkeypatch):
     page = PLATINUM * 1 + [_listing("Holo - Dialga", "5", 61.0 + i, "Pokemon - Platinum - Base", item_id=f"p{i}")
                            for i in range(8)] + ARCEUS[:1]
     sc, best, _ = _path_scan(tmp_path, monkeypatch, {"2009/certo": page}, paths=("certo",))
-    assert sc.stats["skip_other_set"] == 2  # a mesma vitrine nas 2 passadas (soltas e slabs)
+    assert sc.stats["skip_other_set"] == 1  # só a passada das soltas a manda para conferir
     assert all(d.listing.price >= 60 for d in best.qualifying())
 
 

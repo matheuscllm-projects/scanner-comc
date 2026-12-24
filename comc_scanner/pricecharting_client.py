@@ -53,7 +53,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .grading import pc_price_key
-from .pokemon_names import POKEMON_NAMES
+from .pokemon_names import POKEMON_NAMES, TRAINER_NAMES
 from .saved_pages import PageNotSaved, SavedPages
 
 BASE_URL = "https://www.pricecharting.com"
@@ -397,12 +397,12 @@ def other_card_ball(offer_name: str, card_name, set_name: str | None = None) -> 
         ball = rx.search(offer_name or "")
         if ball:
             rest = _split_patterns(offer_name[:ball.start()] + " | " + offer_name[ball.end():])[1]
-            rest = re.sub(r"[(\[].*?[)\]]", " ", rest)          # qualificador entre parênteses é conferido à parte
-            extra = words(rest) - words(clean_card_name(card_name))
-            if set_name is None:
-                return bool(extra - _TITLE_WORDS)
+            own = words(clean_card_name(card_name))
+            if set_name is None:                                # qualificador entre parênteses é conferido à parte
+                return bool(words(re.sub(r"[(\[].*?[)\]]", " ", rest)) - own - _TITLE_WORDS)
+            extra = words(rest) - own                           # na venda, "Master Ball (Eevee)" é outra carta
             owner = re.search(r"\w+['’]s\s*$", offer_name[:ball.start()])      # "Misty's Master Ball"
-            return bool((extra - words(set_name)) & (POKEMON_NAMES | _BALL_OWNERS)
+            return bool((extra - words(set_name)) & (POKEMON_NAMES | TRAINER_NAMES | _BALL_OWNERS)
                         or _OTHER_CARD_RE.search(rest) or (owner and words(owner[0]) & extra))
     return False
 

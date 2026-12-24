@@ -20,7 +20,7 @@ TF_HINT = "Pokemon Scarlet  Violet - Temporal Forces - Base"
 
 
 def _process(tmp_path, products, name="Eevee", hint=HINT, price=40.0, number="74", set_name=PRE,
-             variation="", description="", kind=pl.KIND_RAW, condition="NM", total="131", sub="Holofoil",
+             variation="", description="", label="", kind=pl.KIND_RAW, condition="NM", total="131", sub="Holofoil",
              **settings):
     """(scanner, deal, oferta) de UMA oferta contra um catálogo com ``products`` = {nome: preço}."""
     idx = TcgIndex()
@@ -29,7 +29,7 @@ def _process(tmp_path, products, name="Eevee", hint=HINT, price=40.0, number="74
     L = _listing(name, number, price, hint, condition=condition, description=description)
     L.variation = variation
     if kind == pl.KIND_SLAB:
-        L.graded, L.grade, L.condition = True, "PSA 10", "Graded"
+        L.graded, L.grade, L.condition, L.grade_label = True, "PSA 10", "Graded", label
     sc = pl.Scanner(_settings(tmp_path, raw_plausibility=False, **settings))
     return sc, sc.process_listing(L, idx, normalize_set(set_name), kind, era="modern"), L
 

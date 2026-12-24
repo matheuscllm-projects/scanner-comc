@@ -1,4 +1,4 @@
-"""Nomes de Pokémon, para saber se um título de venda fala de OUTRA carta. Sem acento nem apóstrofo; os de duas
+"""Nomes de Pokémon e de treinadores, para saber se um título de venda fala de OUTRA carta. Sem acento nem apóstrofo; os de duas
 palavras ("Iron Valiant") ficam em ``pricecharting_client._OTHER_CARD_RE``. Geração nova: acrescente aqui."""
 
 POKEMON_NAMES = frozenset("""
@@ -62,3 +62,17 @@ houndstone flamigo cetoddle cetitan veluza dondozo tatsugiri annihilape clodsire
 gimmighoul gholdengo wochien chienpao tinglu chiyu koraidon miraidon dipplin poltchageist sinistcha okidogi munkidori fezandipiti ogerpon archaludon
 hydrapple terapagos pecharunt
 """.split())
+
+# Donos de carta ("Iono Master Ball"). Fora, por serem palavra comum em título de venda: red, blue, green, n, may, will,
+# rose, rosa, clay, opal, grant, hop, lance, mars, spark, mary.
+_TRAINERS = frozenset("""
+az acerola adaman agatha allister amarys aqua archie arezu arven atticus avery bea bede bertha bianca blaine brassius brawly briar brigette brock
+bruno caitlin candela candice carmine cassius charon cheren cheryl cilan clavell clemont colress crispin cyllene cynthia cyrano cyrus dendra diantha
+drasna drayton elesa eri erika ethan faba falkner fantina felicity flannery gardenia geeta ghetsis giacomo giovanni glacia gladion gordie grimsley
+grusha guzma hala hapu hassel hau hilbert hilda ilima iono irida iris iscan jacq janine jasmine kabu kahili kamado karen katy kiawe kieran klara kofu
+koga korrina lacey lana lanette larry leon lillie lisia lucian lusamine lysandre magma mallow marley marnie maxie mela melony milo miriam misty
+molayne morty nanu nemona nessa oleana olympia ortega penny peonia peony perrin phoebe piers plumeria raifort raihan rika riley roark roxanne roxie
+ryme sabrina sada salvatore serena shauna shauntal sidney siebold skyla sonia sophocles steven thorton tierno tulip turo volkner volo wallace wally
+whitney wicke winona xerosic zinnia zisu
+""".split())
+TRAINER_NAMES = _TRAINERS | {f"{n}s" for n in _TRAINERS}                 # "Brocks Master Ball"

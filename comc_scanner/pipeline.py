@@ -129,6 +129,8 @@ class Scanner:
         self._wanted_pages: dict[str, dict] = {}  # páginas que faltam salvar → por que valem
         self.reporter = Reporter(settings)
         self.stats = FunnelStats()
+        self._own_set_urls: set[str] = set()    # ofertas já avaliadas com o preço do próprio set
+        self._other_set_urls: set[str] = set()  # em "conferir" só porque o set delas não estava carregado
         self._stop = False
         self._pc_errors = 0      # falhas SEGUIDAS do PriceCharting
         self._pc_down = False    # ≥PC_MAX_CONSECUTIVE_ERRORS → slabs suspensos no run
@@ -744,8 +746,18 @@ class Scanner:
             )
             return None
         if other_set:
-            self.reporter.add_unpriced(listing, "carta de outro set, sem preço carregado neste run: conferir")
+            if listing.url not in self._own_set_urls:
+                if listing.url not in self._other_set_urls:
+                    st.bump("skip_other_set")
+                self._other_set_urls.add(listing.url)
+                self.reporter.add_unpriced(listing, "carta de outro set, sem preço carregado neste run: conferir")
             return None
+        # `--group all`: a vitrine de outro grupo pode ter listado (ou ainda vai listar) esta mesma oferta.
+        self._own_set_urls.add(listing.url)
+        if listing.url in self._other_set_urls:
+            self._other_set_urls.remove(listing.url)
+            self.reporter.unpriced.pop(listing.url, None)
+            st["skip_other_set"] -= 1
         deal = match(listing, index, s, context_set_key=ctx)
         if deal is None:
             st.bump("match_failed")
@@ -958,9 +970,7 @@ class Scanner:
                                     owner = index.resolve_set(L.set_hint, ctx)
                                     other_set = not self._belongs(
                                         ts.name if owner in (None, ctx) else owner, L.set_hint)
-                                    if other_set:
-                                        self.stats.bump("skip_other_set")
-                                    elif self._variant_ok(L):
+                                    if not other_set and self._variant_ok(L):
                                         english_seen += 1
                                         set_selected += 1
                                     try:

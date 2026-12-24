@@ -9,6 +9,18 @@
 - **Trainer com nome de bola:** a venda só sai da mediana quando cita outra carta. "GEM MT", "Low Pop" e "Free Shipping"
   não a descartam mais. Os nomes de Pokémon ficam em `comc_scanner/pokemon_names.py`; geração nova: acrescentar lá.
 
+## Sem versão — 2026-12-24 — todo campo da oferta entra na comparação
+
+- **Etiqueta do slab, título e set** agora são lidos junto com a descrição: "Eevee [PSA 10 Stamped]" e "Snowflake Eevee" vão para
+  conferir; "… - Base - Stamped" casa com o produto "(Stamped)" e não perde mais a confiança.
+- **Raridade não é versão:** "Illustration Rare", "Ultra Rare", "Uncommon" e "Trainer Gallery" não mandam para conferir. O carimbo ao
+  lado delas continua valendo.
+- **Venda da Trainer com nome de bola:** "Master Ball (Eevee)", "[Pikachu]" e "Iono Master Ball" ficam fora da mediana. Treinador
+  novo: acrescentar em `comc_scanner/pokemon_names.py`.
+- **`--group all`:** a oferta já avaliada no grupo do próprio set não aparece mais como "sem preço". O contador de carta de outro set só
+  soma o que foi para conferir.
+- As capturas de teste da COMC tiveram as chaves públicas do site trocadas por texto falso; o histórico antigo do git ainda as tem.
+
 ## Sem versão — 2026-12-24 — planilha e pasta das páginas salvas
 
 - **Texto do vendedor no CSV:** o que começa com "=", "+", "-" ou "@" ganha um apóstrofo e não vira fórmula no Excel.

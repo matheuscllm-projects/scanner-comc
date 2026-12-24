@@ -1,4 +1,6 @@
 """24/12/2026: carimbo junto da bola, Trainer com nome de bola, bola fora da lista e "Base Set II"."""
+import json
+
 import pytest
 
 from comc_scanner import pipeline as pl
@@ -7,8 +9,9 @@ from comc_scanner.comc_scraper import _apply_variation
 from comc_scanner.grading import parse_grade
 from comc_scanner.models import ComcListing
 from comc_scanner.normalize import normalize_set
+from comc_scanner.tcg_index import TcgIndex
 from tests.test_precos_rodada_b_2312 import HINT, JUNGLE, PRE, _char, _run, _site
-from tests.test_precos_rodada_b_r2_2312 import MASTER, _process, _to_check
+from tests.test_precos_rodada_b_r2_2312 import MASTER, _price, _process, _prod, _settings, _to_check
 
 PSA10 = parse_grade("PSA", "10")
 KINDS = pytest.mark.parametrize("kind", [pl.KIND_RAW, pl.KIND_SLAB])
@@ -174,3 +177,147 @@ def test_seller_words_do_not_drop_the_trainer_sale(monkeypatch, words):
 def test_another_card_with_seller_words_still_stays_out(monkeypatch, title):
     _site(monkeypatch, title, slug="master-ball-74")
     assert pc._card_sales(pc.fetch_page("page"), "Master Ball", PRE) == []
+
+
+# --- 6. todo campo da oferta conta (título, set, etiqueta, descrição) ------------------------------
+
+SALES = pytest.mark.parametrize("title", [
+    "Master Ball (Eevee) PSA 10", "Master Ball [Pikachu] PSA 10", "Master Ball (Ho-Oh) PSA 10", "(Eevee) Master Ball PSA 10",
+    "Brock Master Ball PSA 10", "Iono Master Ball PSA 10", "Brocks Master Ball PSA 10", "Master Ball (Iono) PSA 10",
+    "Master Ball [Misty's] PSA 10"])
+
+
+@SALES
+def test_other_card_between_brackets_or_owned_by_a_trainer_stays_out(monkeypatch, title):
+    _site(monkeypatch, title, slug="master-ball-74")
+    assert pc._card_sales(pc.fetch_page("page"), "Master Ball", PRE) == []
+
+
+@pytest.mark.parametrize("title", ["Master Ball [Holo] PSA 10", "Master Ball (Prismatic Evolutions) PSA 10",
+                                   "Pokemon Master Ball (Low Pop) #074 [GEM MT] PSA 10"])
+def test_brackets_without_another_card_keep_the_sale(monkeypatch, title):
+    _site(monkeypatch, title, slug="master-ball-74")
+    assert len(pc._card_sales(pc.fetch_page("page"), "Master Ball", PRE)) == 1
+
+
+def test_owner_that_is_the_card_itself_keeps_the_sale(monkeypatch):
+    _site(monkeypatch, "Brock's Nest Ball PSA 10", "Brocks Nest Ball PSA 10", slug="brock%27s-nest-ball-74")
+    assert len(pc._card_sales(pc.fetch_page("page"), "Brock's Nest Ball", PRE)) == 2
+
+
+PRINTS = ["Stamped", "Pokemon League", "Prize Pack", "Red Cheeks", "Snowflake"]
+
+
+@pytest.mark.parametrize("label", [f"PSA 10 {p}" for p in PRINTS] + ["PSA 10 GEM MT Stamped"])
+def test_print_only_in_the_slab_label_never_leaves_clean(monkeypatch, tmp_path, label):
+    assert _flagged(_deal(monkeypatch, tmp_path, "Eevee", pl.KIND_SLAB, "NM", label=label))
+
+
+@pytest.mark.parametrize("p", ["Stamped", "Red Cheeks"])
+def test_label_and_product_agree_but_the_page_is_the_common_one(monkeypatch, tmp_path, p):
+    deal = _deal(monkeypatch, tmp_path, f"Eevee ({p})", pl.KIND_SLAB, "NM", label=f"PSA 10 {p}")
+    assert _flagged(deal) and "página de vendas" in deal.card_variation
+
+
+@pytest.mark.parametrize("label", ["PSA 10 GEM MT", "CGC 10 Gem Mint", "CGC 10 Pristine", "BGS 9.5 GEM MINT", "BGS 10 Black Label",
+                                   "PSA 6 EX‑MT", "CGC 8.5 NM/Mint+", "MNT 8.5 NMNT‑MNT+", "CGC 4.5 VG/EX+", "CGC 5 Excellent",
+                                   "CGC 3 Very Good", "SGC 8 NM/Mt", "PSA 1 PR", "PSA 1.5 FR", "PSA 2 GOOD", "TAG 10 Pristine",
+                                   "PSA 10 GEM MT Illustration Rare"])
+def test_grade_words_are_not_a_print(monkeypatch, tmp_path, label):
+    deal = _deal(monkeypatch, tmp_path, "Eevee", pl.KIND_SLAB, "NM", label=label)
+    assert deal is not None and not deal.card_variation and deal.status == "OK", deal.review_reasons
+
+
+@pytest.mark.parametrize("name", ["Snowflake Eevee", "Eevee Red Cheeks", "Eevee [Snowflake]", "Winner - Eevee"])
+@ALL
+def test_extra_word_in_the_title_never_leaves_clean(monkeypatch, tmp_path, name, kind, condition):
+    assert _flagged(_deal(monkeypatch, tmp_path, "Eevee", kind, condition, name=name))
+
+
+@pytest.mark.parametrize("prefix", ["Holo", "Full Art", "Art Rare", "Secret", "Super Rare", "Alternate Art", "Special Art Rare",
+                                    "Illustration Rare", "Hyper Rare"])
+@ALL
+def test_art_and_rarity_before_the_name_stay_clean(monkeypatch, tmp_path, prefix, kind, condition):
+    deal = _deal(monkeypatch, tmp_path, "Eevee", kind, condition, name=f"{prefix} - Eevee")
+    assert deal is not None and not deal.card_variation and deal.status == "OK", deal.review_reasons
+
+
+@pytest.mark.parametrize("p", ["Stamped", "Prize Pack", "Pokemon League"])
+def test_print_in_the_offer_set_matches_the_product(monkeypatch, tmp_path, p):
+    """O carimbo só no set da oferta casa com o produto "(Stamped)". LP e slab seguem em conferir: a página é a da comum."""
+    deal = _deal(monkeypatch, tmp_path, f"Eevee ({p})", pl.KIND_RAW, "NM", hint=f"{HINT} - {p}")
+    assert deal is not None and not deal.ref_variant_issue and not deal.card_variation
+    assert deal.status == "OK", deal.review_reasons
+
+
+RARITIES = ["Illustration Rare", "Special Illustration Rare", "Ultra Rare", "Uncommon", "Trainer Gallery"]
+
+
+@pytest.mark.parametrize("rarity", RARITIES)
+@pytest.mark.parametrize("where", ["set", "produto", "nome"])
+@ALL
+def test_rarity_is_not_a_print(monkeypatch, tmp_path, rarity, where, kind, condition):
+    product, name, hint = {"set": ("Eevee", "Eevee", f"{HINT} - {rarity}"), "produto": (f"Eevee ({rarity})", "Eevee", HINT),
+                           "nome": ("Eevee", f"Eevee ({rarity})", HINT)}[where]
+    deal = _deal(monkeypatch, tmp_path, product, kind, condition, name=name, hint=hint)
+    assert deal is not None and not deal.card_variation and deal.status == "OK", deal.review_reasons
+
+
+@pytest.mark.parametrize("text", ["Illustration Rare Stamped", "Ultra Rare Snowflake", "Trainer Gallery Stamped", "Illustration Contest"])
+@pytest.mark.parametrize("where", ["set", "produto", "nome"])
+@ALL
+def test_print_beside_the_rarity_still_counts(monkeypatch, tmp_path, text, where, kind, condition):
+    product, name, hint = {"set": ("Eevee", "Eevee", f"{HINT} - {text}"), "produto": (f"Eevee ({text})", "Eevee", HINT),
+                           "nome": ("Eevee", f"Eevee ({text})", HINT)}[where]
+    assert _flagged(_deal(monkeypatch, tmp_path, product, kind, condition, name=name, hint=hint))
+
+
+# --- 7. `--group all`: a mesma oferta não sai como oportunidade e como "sem preço" ------------------
+
+BS2 = _char("bs2", "Pokemon Base Set 2 - Base")
+
+
+def _two_groups(tmp_path, own_first, price):
+    sc = pl.Scanner(_settings(tmp_path, raw_plausibility=False))
+    idx = TcgIndex()
+    idx.add_group(1, "Base Set 2", "X", [_prod(1, "Charizard", "4", "Holo Rare")], [_price(1, "Holofoil", price)])
+    deals = []
+    for own in (own_first, not own_first):
+        deals.append(sc.process_listing(BS2, idx, normalize_set("Base Set 2"), pl.KIND_RAW, other_set=not own))
+    best = [d for d in deals if d]
+    sc.reporter.flush(best, "all", stats=sc.stats)
+    saved = json.loads((sc.settings.results_dir / "comc_deals_all_latest.json").read_text(encoding="utf-8"))
+    return sc, saved
+
+
+@pytest.mark.parametrize("own_first", [True, False])
+@pytest.mark.parametrize("price,deals", [(400.0, 1), (100.0, 0)])        # com desconto; avaliada e sem desconto
+def test_offer_priced_in_its_own_group_leaves_the_unpriced_list(tmp_path, monkeypatch, own_first, price, deals):
+    monkeypatch.setattr(pl, "product_page_url", lambda *a, **k: None)
+    sc, saved = _two_groups(tmp_path, own_first, price)
+    assert len(saved["deals"]) == deals and saved["unpriced_review"] == []
+    assert sc.stats["skip_other_set"] == 0
+
+
+def test_other_set_counts_only_what_goes_to_review(tmp_path, monkeypatch):
+    page = [*JUNGLE, _char("p", "Pokemon Base Set 2 - Base", condition="HP"), BS2]
+    sc, _ = _run(tmp_path, monkeypatch, {"Jungle": 400.0, "Base Set": 900.0}, page)
+    assert sc.stats["skip_other_set"] == 1 == len(sc.reporter.unpriced)
+
+
+@pytest.mark.parametrize("product,name,hint", [
+    ("Nightly Garbage Run (Rocket's Secret Machine)", "Nightly Garbage Run (Rocket's Secret Machine)", HINT),
+    ("Nightly Garbage Run (Rocket's Secret Machine)", "Nightly Garbage Run (Rockets Secret Machine)", HINT),
+    ("Nightly Garbage Run (Rocket's Secret Machine)", "Nightly Garbage Run", f"{HINT} - Rockets Secret Machine"),
+    ("Erika's Invitation", "Erikas Invitation", HINT)])
+def test_apostrophe_is_not_another_print(monkeypatch, tmp_path, product, name, hint):
+    deal = _deal(monkeypatch, tmp_path, product, pl.KIND_RAW, "NM", name=name, hint=hint)
+    assert deal is not None and not deal.card_variation and deal.status == "OK", deal.review_reasons
+
+
+@pytest.mark.parametrize("kind,condition", [(pl.KIND_RAW, "NM"), (pl.KIND_SLAB, "NM")])
+def test_staff_in_the_card_name_does_not_hide_the_stamp(monkeypatch, tmp_path, kind, condition):
+    """O nome da carta "League Staff" não explica o "Stamped" escrito no set."""
+    deal = _deal(monkeypatch, tmp_path, "League Staff", kind, condition, name="League Staff", slug="league-staff-74",
+                 hint=f"{HINT} - Stamped")
+    assert _flagged(deal)
