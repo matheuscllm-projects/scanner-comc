@@ -352,32 +352,41 @@ _PATTERN_NAMES: dict[str, re.Pattern[str]] = {
 # Dono da bola no nome da Trainer: "Rocket's", "Team Rocket's", "Hisuian".
 _BALL_OWNER = r"(?:(?:team\s+)?[\w.]+(?:\s+[\w.]+)?['’]s\s+|team\s+\w+\s+|hisuian\s+)?"
 _PATTERN_TAIL = r"(?:[\s-]+(?:mirror|foil|holo|reverse|pattern)\b)*"
-# Bola fora da lista. "Ball Guy" é Trainer e "Ball Lightning" não é bola.
-_OTHER_BALL_RE = re.compile(rf"(?:([^\W\d_]+)[\s-]+)?\bball\b(?![\s-]+(?:guy|lightning)\b){_PATTERN_TAIL}", re.I)
+# Bola fora da lista. "Ball Guy" e "Maxie's Hidden Ball Trick" são Trainer e "Ball Lightning" não é bola.
+_OTHER_BALL_RE = re.compile(rf"(?:([^\W\d_]+)[\s-]+)?\bball\b(?![\s-]+(?:guy|lightning|trick)\b){_PATTERN_TAIL}", re.I)
 _NOT_A_BALL_NAME = frozenset(
     "a an the and with of japanese english korean chinese german french italian spanish portuguese holo holofoil foil "
     "reverse mirror pattern common uncommon rare secret promo card pokemon base stamp stamped edition".split())
+# O que vem antes do nome num título de carta ou de venda sem ser o nome de outra carta.
+_TITLE_WORDS = _NOT_A_BALL_NAME | frozenset(
+    "special art illustration full alternate hyper ultra double shiny gold ace spec item trainer tcg psa bgs cgc sgc tag "
+    "gem mint nm lp graded slab sv swsh sm xy bw scarlet violet sword shield sun moon black white".split())
+# Bola fora da lista escrita numa palavra só ("Gigatonball").
+_GLUED_BALL_RE = re.compile(rf"\b([^\W\d_]{{3,}})ball\b{_PATTERN_TAIL}", re.I)
 
 
 def _own_balls(card_name) -> list[re.Pattern[str]]:
     """Bola que é o nome INTEIRO da carta Trainer ("Nest Ball", "Rocket's Master Ball"); em
     "Eevee Master Ball" ela é o padrão. Colada em pattern/mirror/foil também é o padrão."""
     name = re.sub(r"\s+", " ", re.sub(r"\[.*?\]", " ", clean_card_name(card_name))).strip()
-    return [re.compile(rf"{rx.pattern}(?![\s-]+(?:pattern|mirror|foil)\b)", re.I)
-            for tok, rx in _PATTERN_NAMES.items()
-            if tok in _BALL_NAMES and re.fullmatch(_BALL_OWNER + rx.pattern, name, re.I)]
+    balls = [rx.pattern for tok, rx in _PATTERN_NAMES.items()
+             if tok in _BALL_NAMES and re.fullmatch(_BALL_OWNER + rx.pattern, name, re.I)]
+    if not balls and (other := re.fullmatch(_BALL_OWNER + r"((?:team\s+)?[^\W\d_]+)[\s-]+ball", name, re.I)):
+        balls = [rf"\b{other[1]}[\s-]*ball\b"]                # "Light Ball", "Team Plasma Ball": carta fora da lista
+    return [re.compile(rf"{rx}(?![\s-]+(?:pattern|mirror|foil)\b)", re.I) for rx in balls]
 
 
-def other_card_ball(offer_name: str, card_name) -> bool:
-    """A oferta traz o nome de OUTRA carta antes da bola que dá nome à Trainer ("Eevee Master Ball" ×
-    "Master Ball"). Prefixo separado por " - " ("Secret Rare - Nest Ball") não é nome."""
+def other_card_ball(offer_name: str, card_name, known: str = "") -> bool:
+    """O texto traz o nome de OUTRA carta junto da bola que dá nome à Trainer: "Eevee Master Ball", "Eevee - Master
+    Ball" ou "Master Ball Eevee" × "Master Ball". ``known`` = palavras que não são nome (o set, num título de venda)."""
     def words(text: str) -> set[str]:
         return set(re.findall(r"[^\W\d_]+", re.sub(r"['’]", "", text).lower()))
     for rx in _own_balls(card_name):
         ball = rx.search(offer_name or "")
         if ball:
-            before = re.split(r"\s+-\s+", offer_name[:ball.start()])[-1]
-            return bool(words(before) - words(clean_card_name(card_name)) - _NOT_A_BALL_NAME)
+            rest = _split_patterns(offer_name[:ball.start()] + " | " + offer_name[ball.end():])[1]
+            rest = re.sub(r"[(\[].*?[)\]]", " ", rest)          # qualificador entre parênteses é conferido à parte
+            return bool(words(rest) - words(clean_card_name(card_name)) - _TITLE_WORDS - words(known))
     return False
 
 
@@ -401,7 +410,7 @@ def _split_patterns(text: str, card_name="") -> tuple[frozenset[str], str]:
         found.add("pattern")
         return f" {m.group(1) or ''} | "
 
-    text = _OTHER_BALL_RE.sub(other, text)
+    text = _GLUED_BALL_RE.sub(other, _OTHER_BALL_RE.sub(other, text))
     text, n = re.subn(r"\bpattern\b", " ", text, flags=re.I)
     if n:
         found.add("pattern")
@@ -924,10 +933,11 @@ def has_pattern(card_name) -> bool:
     return bool(pattern_tokens(card_name, card_name))
 
 
-def _card_sales(page: str, card_name) -> list[dict]:
+def _card_sales(page: str, card_name, set_label="") -> list[dict]:
     """Vendas da página, sem as que citam um padrão além do nome da carta: "Eevee 074/131
-    Master Ball PSA 10" é o padrão, mesmo sem a palavra "pattern"."""
-    return [s for s in parse_sales(page) if not pattern_tokens(s["title"], card_name)]
+    Master Ball PSA 10" é o padrão, mesmo sem a palavra "pattern", também na página da Trainer "Master Ball"."""
+    return [s for s in parse_sales(page) if not pattern_tokens(s["title"], card_name)
+            and not other_card_ball(s["title"], card_name, str(set_label or ""))]
 
 
 def _product_path(card_name, number, set_label, cache_dir: str | None = None,
@@ -1054,7 +1064,7 @@ def grading_snapshot(card_name, number, set_label, grades, cache_dir: str | None
     sales = parse_sales(page)
     if pages is None and not parse_grade_prices(page) and not sales:
         raise PcError(f"PriceCharting sem tabelas de preço/vendas em {url} (layout mudou?)")
-    card_sales = _card_sales(page, card_name)
+    card_sales = _card_sales(page, card_name, set_name)
     refs: dict[str, SalesRef | None] = {}
     comps_180d: dict[str, int] = {}
     for grade in grades:
@@ -1091,7 +1101,7 @@ def graded_reference(card_name, number, set_label, grade, cache_dir: str | None 
     if found is None:
         return None
     url, page = found
-    comps = comparable_sales(_card_sales(page, card_name), grade.grader, grade.value, grade.qualifier, variants)
+    comps = comparable_sales(_card_sales(page, card_name, set_label), grade.grader, grade.value, grade.qualifier, variants)
     ref = sales_reference(comps, url, grade.label, allow_thin=True)
     if ref is None:
         log.info("PC: %s #%s sem vendas comparáveis de %s%s em %d dias (%d fora da janela).",
@@ -1119,7 +1129,7 @@ def raw_condition_reference(card_name, number, set_label, condition: str = "LP",
     if found is None:
         return None
     url, page = found
-    comps = lp_sales(_card_sales(page, card_name), variants)
+    comps = lp_sales(_card_sales(page, card_name, set_label), variants)
     ref = sales_reference(comps, url, "LP", allow_thin=False)
     if ref is None:
         log.info("PC: %s #%s sem ≥%d vendas LP comparáveis%s em %d dias (%d achadas).",
@@ -1140,5 +1150,5 @@ def raw_plausibility(card_name, number, set_label, cache_dir: str | None = None,
     if found is None:
         return None
     url, page = found
-    comps = ungraded_sales(_card_sales(page, card_name), variants)
+    comps = ungraded_sales(_card_sales(page, card_name, set_label), variants)
     return sales_reference(comps, url, "raw", allow_thin=False)

@@ -33,8 +33,11 @@ _NAME_TIE = 3.0  # nomes a menos de 3 pontos do melhor são empate
 # onde o TCGplayer escreve "(Master Ball Pattern)".
 _GENERIC_QUALIFIERS = frozenset({"pattern", "mirror", "foil", "holo", "reverse"})
 # Sobras de uma variante já reconhecida ("Staff Stamp", "Black Star Promo", "Reverse Holofoil").
-_VARIANT_LEFTOVERS = frozenset({"edition", "ed", "stamp", "stamped", "holofoil", "black", "star",
-                                "card", "version", "print"})
+_VARIANT_LEFTOVERS = frozenset({"edition", "ed", "holofoil", "card", "version", "print"})
+# Impressão que muda o preço e não tem token próprio: tem de estar nos dois lados ou em nenhum.
+_PRINT_RE = {"stamped": re.compile(r"\bstamp(?:ed)?\b", re.I), "league": re.compile(r"\bleague\b", re.I),
+             "championship": re.compile(r"\bchampionships?\b", re.I), "winner": re.compile(r"\bwinner\b", re.I),
+             "pokemon center": re.compile(r"\bpok[eé]mon center\b", re.I)}
 _NAME_SURE = 80.0  # abaixo disto (e sem um nome contido no outro) é provável outra carta
 
 
@@ -109,6 +112,7 @@ def _pick_variant(
     scored = [(fuzzy_ratio(norm_name, normalize_name(c.product.name)), c) for c in cards]
     best = max(s for s, _ in scored)
     said = set(normalize_name(_signal(listing)).split())
+    said |= {w for t in pattern_tokens(_signal(listing)) for w in t.split()}       # "Masterball" = "Master Ball"
 
     def rank(card: TcgCard) -> int:
         quals = {t for q in _QUALIFIER_RE.findall(card.product.name)
@@ -160,6 +164,15 @@ def _variant_issue(listing: ComcListing, card: TcgCard, sub_type: str) -> str:
     # O contrário só pede revisão: "Eevee" casada com o produto "Eevee (Staff)".
     out.extend(f"{t} só na referência"
                for t in sorted((variant_tokens(card.product.name) & _PRODUCT_VARIANTS) - said))
+    # "Staff Stamp" = "(Staff)": o carimbo de staff/prerelease já é conferido pelo token dele.
+    named = {t for t, rx in _PRINT_RE.items() if rx.search(card.product.name)}
+    offer = {t for t, rx in _PRINT_RE.items() if rx.search(f"{listing.raw_name} {listing.variation} {listing.description}")}
+    for prints, tokens in ((named, variant_tokens(card.product.name)), (offer, said)):
+        if tokens & {"staff", "prerelease"}:
+            prints.discard("stamped")
+    in_set = {t for t, rx in _PRINT_RE.items() if rx.search(card.product.set_name)}
+    out.extend(f"{t} só na oferta" for t in sorted(offer - named - in_set))
+    out.extend(f"{t} só na referência" for t in sorted(named - offer - in_set))
     out.extend(filter(None, [pattern_issue(listing, card.product.name)]))
     return ", ".join(out)
 
@@ -169,8 +182,13 @@ def _variation_issue(listing: ComcListing, card: TcgCard) -> str:
     1st/staff/prerelease… e o padrão especial saem do texto: já são conferidos à parte
     (``_variant_issue``). O que sobra ("Pokemon League") ainda precisa estar no produto."""
     said = set(normalize_name(strip_known_variants(listing.variation)).split()) - _GENERIC_QUALIFIERS
-    if variant_tokens(listing.variation) or pattern_tokens(listing.variation):
+    tokens = variant_tokens(listing.variation)
+    if tokens or pattern_tokens(listing.variation):
         said -= _VARIANT_LEFTOVERS
+    if tokens & {"staff", "prerelease"}:
+        said -= {"stamp", "stamped"}
+    if "promo" in tokens:
+        said -= {"black", "star"}
     return listing.variation if said - set(normalize_name(card.product.name).split()) else ""
 
 
