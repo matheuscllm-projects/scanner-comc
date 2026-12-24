@@ -76,5 +76,5 @@ def test_coverage_and_acquisition_limitations_are_visible():
 
 def test_legacy_exnm_price_cannot_be_classified_ok():
     status,reasons=classify_row(dict(condition='EX-NM',listing_type='Raw EX-NM',
-                                    ref_source='tcgplayer',price_field='market',confidence=1))
+                                    ref_source='tcgplayer',price_field='market',confidence=1,version_doubts=''))
     assert status=='MATCH_REVIEW' and 'EX-NM≠NM' in reasons
