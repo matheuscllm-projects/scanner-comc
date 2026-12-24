@@ -12,6 +12,7 @@ from .languages import parse_languages
 from .grading import parse_grade
 from .grading_mode import VALID_GRADERS, effective_cost, plan_for
 from .pipeline import Scanner
+from .saved_pages import git_warning
 
 log = logging.getLogger("comc_scanner.cli")
 
@@ -325,6 +326,8 @@ def main(argv: list[str] | None = None) -> int:
         return _scan(scanner, settings, args, groups)
     print(f"Páginas do PriceCharting lidas da pasta {scanner.saved_pages.folder.resolve()}: "
           f"{len(scanner.saved_pages)}")
+    if warning := git_warning(settings.saved_pages_dir):
+        print(warning)
     try:
         return _scan(scanner, settings, args, groups)
     finally:

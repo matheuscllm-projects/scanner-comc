@@ -1,5 +1,11 @@
 # Changelog
 
+## Sem versão — 2026-12-24 — planilha e pasta das páginas salvas
+
+- **Texto do vendedor no CSV:** o que começa com "=", "+", "-" ou "@" ganha um apóstrofo e não vira fórmula no Excel.
+- **`--paginas-salvas`:** avisa quando a pasta está dentro do repositório e fora de `data/`, porque a página salva pode
+  mostrar o nome da conta e ir junto num commit. Só avisa; não para.
+
 ## 0.7.1 — 2026-12-23 — padrão de bola e set irmão não usam mais o preço de outra carta
 
 - "Eevee (Master Ball Pattern)", "(Poke Ball Pattern)", "Master Ball Foil" e as outras bolas agora

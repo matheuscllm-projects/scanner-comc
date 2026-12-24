@@ -498,7 +498,9 @@ class Reporter:
         with path.open("w", newline="", encoding="utf-8") as fh:
             writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
             writer.writeheader()
-            writer.writerows(rows)
+            for row in rows:   # apelido que começa como fórmula ganha apóstrofo: o Excel o lê como texto
+                seller = str(row.get("seller") or "")
+                writer.writerow({**row, "seller": "'" + seller} if seller.startswith(("=", "+", "-", "@")) else row)
 
     @staticmethod
     def _write_json(payload: dict, path: Path) -> None:
