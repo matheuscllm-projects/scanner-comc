@@ -90,3 +90,87 @@ def test_base_set_ii_never_takes_the_base_set_price(tmp_path, monkeypatch):
     sc, refs = _run(tmp_path, monkeypatch, {"Jungle": 400.0, "Base Set": 900.0}, [*JUNGLE, ii])
     assert "ii" not in refs and ii.url in sc.reporter.unpriced
     assert normalize_set("Pokemon Base Set II - Base") == "pokemon base set 2 base" and normalize_set("Base Set") == "base set"
+
+
+# --- 5. releitura: a versão só no set da oferta, só no produto e só na página que deu o preço --------
+
+def _flagged(deal) -> bool:
+    """Saiu para conferir PELA VERSÃO: um None (filtro de preço, sem venda) não provaria nada."""
+    assert deal is not None
+    return deal.status == "MATCH_REVIEW" and any(r.startswith(("versão-especial", "impressão≠ref")) for r in deal.review_reasons)
+
+
+ALL = pytest.mark.parametrize("kind,condition", [(pl.KIND_RAW, "NM"), (pl.KIND_RAW, "LP"), (pl.KIND_SLAB, "NM")], ids=["nm", "lp", "slab"])
+
+
+def _deal(monkeypatch, tmp_path, product, kind, condition, name="Eevee", slug="eevee-74", number="74", **offer):
+    """O deal de uma oferta a US$ 50, com quatro vendas a ~US$ 100 da condição dela na página ``slug``."""
+    base = pc.clean_card_name(product)
+    _site(monkeypatch, *[f"{base} PSA 10" if kind == pl.KIND_SLAB else f"{base} Lightly Played LP"] * 4, slug=slug)
+    listing = ComcListing(raw_name=name, price=1.0, url="u")
+    _apply_variation(listing)
+    return _process(tmp_path, {product: 80.0}, name=name, variation=listing.variation, kind=kind, condition=condition,
+                    number=number, price=50.0, lp_with_reference=True, **offer)[1]
+
+
+@pytest.mark.parametrize("tail", ["Stamped", "Pokemon League", "Pokemon Center Stamped", "Prize Pack", "Winner", "Snowflake",
+                                  "Cracked Ice Holo"])
+@ALL
+def test_print_only_in_the_offer_set_never_leaves_clean(monkeypatch, tmp_path, tail, kind, condition):
+    assert _flagged(_deal(monkeypatch, tmp_path, "Eevee", kind, condition, hint=f"{HINT} - {tail}"))
+
+
+@pytest.mark.parametrize("tail", ["Stamped", "Pokemon League", "Prize Pack"])
+@ALL
+def test_print_in_a_set_name_without_the_base_segment(monkeypatch, tmp_path, tail, kind, condition):
+    assert _flagged(_deal(monkeypatch, tmp_path, "Eevee", kind, condition, hint=f"{HINT[:-7]} - {tail}"))
+
+
+@pytest.mark.parametrize("qualifier", ["Stamped", "Shadowless", "Pokemon Center Exclusive", "Red Cheeks", "Prize Pack", "Pokemon League"])
+@ALL
+def test_qualifier_only_in_the_product_never_leaves_clean(monkeypatch, tmp_path, qualifier, kind, condition):
+    assert _flagged(_deal(monkeypatch, tmp_path, f"Eevee ({qualifier})", kind, condition))
+
+
+@pytest.mark.parametrize("name", ["Eevee Stamped", "Eevee (Stamped)", "Eevee (Red Cheeks)", "Eevee Pokemon League"])
+@ALL
+def test_qualifier_only_in_the_offer_never_leaves_clean(monkeypatch, tmp_path, name, kind, condition):
+    assert _flagged(_deal(monkeypatch, tmp_path, "Eevee", kind, condition, name=name))
+
+
+@pytest.mark.parametrize("name", ["Eevee (Stamped)", "Eevee (Red Cheeks)"])
+@pytest.mark.parametrize("kind,condition", [(pl.KIND_RAW, "LP"), (pl.KIND_SLAB, "NM")], ids=["lp", "slab"])
+def test_sales_page_of_the_common_card_does_not_price_another_print(monkeypatch, tmp_path, name, kind, condition):
+    """Oferta e produto do TCGplayer iguais, mas o preço veio da página da carta comum."""
+    assert _flagged(_deal(monkeypatch, tmp_path, name, kind, condition, name=name))
+
+
+@pytest.mark.parametrize("product,name,tail,slug", [
+    ("Eevee", "Eevee", "", "eevee-74"), ("Eevee (74)", "Eevee", "", "eevee-74"), ("Eevee (Full Art)", "Eevee", "", "eevee-74"),
+    ("Eevee", "Eevee", " - Holo Foil", "eevee-74"), ("Eevee (Secret)", "Eevee", " - Secret Rare", "eevee-74"),
+    ("Professor's Research (Professor Oak)", "Professors Research", "", "professor%27s-research-74"),
+    ("Eevee", "Eevee", " - Black Star Promo", "eevee-74"), ("Unfair Stamp", "Unfair Stamp", "", "unfair-stamp-74")])
+@ALL
+def test_plain_offer_stays_clean(monkeypatch, tmp_path, product, name, tail, slug, kind, condition):
+    deal = _deal(monkeypatch, tmp_path, product, kind, condition, name=name, slug=slug, hint=HINT + tail)
+    if "Promo" in tail and (condition == "LP" or kind == pl.KIND_SLAB):
+        assert deal is None                                     # venda sem "promo" não serve de referência
+        return
+    assert deal is not None and not deal.card_variation and not deal.ref_variant_issue
+    assert deal.status != "MATCH_REVIEW", deal.review_reasons
+
+
+@pytest.mark.parametrize("words", ["GEM MT", "Near Mint", "Low Pop", "Free Shipping", "Lightly Played", "Pack Fresh Investment", "Wow!"])
+def test_seller_words_do_not_drop_the_trainer_sale(monkeypatch, words):
+    titles = [f"Pokemon Master Ball 074/131 {words} PSA 10", f"{words} Master Ball PSA 10"]
+    _site(monkeypatch, *titles, slug="master-ball-74")
+    assert [s["title"] for s in pc._card_sales(pc.fetch_page("page"), "Master Ball", PRE)] == titles
+
+
+@pytest.mark.parametrize("title", ["Eevee Master Ball GEM MT PSA 10", "Master Ball Sprigatito PSA 10", "Farfetch'd Master Ball PSA 10",
+                                   "Flabébé Master Ball PSA 10", "Mr. Mime Master Ball PSA 10", "Ho-Oh Master Ball PSA 10",
+                                   "Rocket's Master Ball PSA 10", "Rockets Master Ball PSA 10", "Hisuian Master Ball PSA 10",
+                                   "Pecharunt Low Pop Master Ball PSA 10", "Iron Valiant Master Ball PSA 10"])
+def test_another_card_with_seller_words_still_stays_out(monkeypatch, title):
+    _site(monkeypatch, title, slug="master-ball-74")
+    assert pc._card_sales(pc.fetch_page("page"), "Master Ball", PRE) == []

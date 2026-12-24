@@ -36,7 +36,7 @@ from .grading_mode import build_case, classify_grading_row, effective_cost, plan
 from .iconic import match_iconic
 from .languages import detect_language, language_label
 from .margin import gross_margin
-from .matcher import match, pattern_issue
+from .matcher import match, pattern_issue, sales_page_issue
 from .models import Deal
 from .normalize import normalize_set, set_aliases
 from .pricecharting_client import (PcError, PcPageNotSaved, graded_reference, grading_snapshot, has_pattern, page_words,
@@ -545,6 +545,13 @@ class Scanner:
         deal.ref_window_days = ref.window_days
         deal.ref_column_price = ref.column_price
         deal.margin = gross_margin(ref.price, deal.listing.price)
+        Scanner._check_sales_page(deal)
+
+    @staticmethod
+    def _check_sales_page(deal: Deal) -> None:
+        """Preço de vendas: a página que o deu (``ref_url``) tem de ser a da impressão ofertada."""
+        issue = sales_page_issue(deal.listing, deal.product, deal.ref_url)
+        deal.card_variation = ", ".join(filter(None, [deal.card_variation, issue]))
 
     def _slab_reference(self, deal: Deal) -> str:
         """Referência do slab = mediana de vendas concluídas da MESMA carta, variante,
@@ -654,6 +661,7 @@ class Scanner:
             return None
         deal.grading = case
         deal.ref_url = snap.url
+        self._check_sales_page(deal)
         status, reasons = classify_grading_row(deal.as_row(), trust=s.trust_confidence)
         deal.status, deal.review_reasons = status, tuple(reasons)
         if deal.match_confidence < s.min_match_confidence:

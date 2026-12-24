@@ -45,6 +45,7 @@ import logging
 import os
 import re
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -52,6 +53,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .grading import pc_price_key
+from .pokemon_names import POKEMON_NAMES
 from .saved_pages import PageNotSaved, SavedPages
 
 BASE_URL = "https://www.pricecharting.com"
@@ -365,6 +367,14 @@ _TITLE_WORDS = _NOT_A_BALL_NAME | frozenset(
 _GLUED_BALL_RE = re.compile(rf"\b([^\W\d_]{{3,}})ball\b{_PATTERN_TAIL}", re.I)
 
 
+# Título de venda: a bola de outro dono ("Rockets Master Ball") e o Pokémon de duas palavras também são outra carta.
+_BALL_OWNERS = frozenset({"team", "rocket", "rockets", "hisuian"})
+_OTHER_CARD_RE = re.compile(
+    r"\b(?:ho[\s-]*oh|chi[\s-]*yu|wo[\s-]*chien|chien[\s-]*pao|ting[\s-]*lu|mr\.?\s*rime|tapu|type:?\s*null|great\s+tusk|scream\s+tail"
+    r"|brute\s+bonnet|flutter\s+mane|slither\s+wing|sandy\s+shocks|roaring\s+moon|walking\s+wake|gouging\s+fire|raging\s+bolt"
+    r"|iron\s+(?:treads|moth|hands|jugulis|thorns|bundle|valiant|leaves|boulder|crown))\b", re.I)
+
+
 def _own_balls(card_name) -> list[re.Pattern[str]]:
     """Bola que é o nome INTEIRO da carta Trainer ("Nest Ball", "Rocket's Master Ball"); em
     "Eevee Master Ball" ela é o padrão. Colada em pattern/mirror/foil também é o padrão."""
@@ -376,17 +386,24 @@ def _own_balls(card_name) -> list[re.Pattern[str]]:
     return [re.compile(rf"{rx}(?![\s-]+(?:pattern|mirror|foil)\b)", re.I) for rx in balls]
 
 
-def other_card_ball(offer_name: str, card_name, known: str = "") -> bool:
+def other_card_ball(offer_name: str, card_name, set_name: str | None = None) -> bool:
     """O texto traz o nome de OUTRA carta junto da bola que dá nome à Trainer: "Eevee Master Ball", "Eevee - Master
-    Ball" ou "Master Ball Eevee" × "Master Ball". ``known`` = palavras que não são nome (o set, num título de venda)."""
+    Ball" ou "Master Ball Eevee" × "Master Ball". Na oferta, qualquer palavra a mais conta. ``set_name`` = o texto é um
+    título de venda desse set: o vendedor escreve de tudo ("GEM MT", "Low Pop"), então só conta nome de carta."""
     def words(text: str) -> set[str]:
-        return set(re.findall(r"[^\W\d_]+", re.sub(r"['’]", "", text).lower()))
+        plain = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+        return set(re.findall(r"[^\W\d_]+", re.sub(r"['’]", "", plain).lower()))
     for rx in _own_balls(card_name):
         ball = rx.search(offer_name or "")
         if ball:
             rest = _split_patterns(offer_name[:ball.start()] + " | " + offer_name[ball.end():])[1]
             rest = re.sub(r"[(\[].*?[)\]]", " ", rest)          # qualificador entre parênteses é conferido à parte
-            return bool(words(rest) - words(clean_card_name(card_name)) - _TITLE_WORDS - words(known))
+            extra = words(rest) - words(clean_card_name(card_name))
+            if set_name is None:
+                return bool(extra - _TITLE_WORDS)
+            owner = re.search(r"\w+['’]s\s*$", offer_name[:ball.start()])      # "Misty's Master Ball"
+            return bool((extra - words(set_name)) & (POKEMON_NAMES | _BALL_OWNERS)
+                        or _OTHER_CARD_RE.search(rest) or (owner and words(owner[0]) & extra))
     return False
 
 

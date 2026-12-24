@@ -11,12 +11,13 @@ Tiers (confidence):
 from __future__ import annotations
 
 import re
+from urllib.parse import unquote
 
 from .config import Settings
 from .margin import gross_margin
-from .models import ComcListing, Deal, TcgCard, TcgPrice
+from .models import ComcListing, Deal, TcgCard, TcgPrice, TcgProduct
 from .normalize import (
-    fuzzy_ratio, is_non_holo, normalize_name, parse_number, parse_set_total, subtype_hint,
+    NON_HOLO_RE, fuzzy_ratio, is_non_holo, normalize_name, parse_number, parse_set_total, subtype_hint,
 )
 from .pricecharting_client import (
     clean_card_name, other_card_ball, pattern_tokens, strip_known_variants, variant_tokens,
@@ -37,7 +38,13 @@ _VARIANT_LEFTOVERS = frozenset({"edition", "ed", "holofoil", "card", "version", 
 # Impressão que muda o preço e não tem token próprio: tem de estar nos dois lados ou em nenhum.
 _PRINT_RE = {"stamped": re.compile(r"\bstamp(?:ed)?\b", re.I), "league": re.compile(r"\bleague\b", re.I),
              "championship": re.compile(r"\bchampionships?\b", re.I), "winner": re.compile(r"\bwinner\b", re.I),
-             "pokemon center": re.compile(r"\bpok[eé]mon center\b", re.I)}
+             "pokemon center": re.compile(r"\bpok[eé]mon center\b", re.I), "prize pack": re.compile(r"\bprize pack\b", re.I)}
+# Palavra de qualificador que descreve a própria carta (arte, raridade, dono do Supporter): não é outra impressão.
+_SAME_CARD_WORDS = frozenset({"full", "alternate", "alt", "art", "secret", "rare", "shiny", "prime",
+                              "ghetsis", "giovanni", "cyrus", "lysandre"})
+# A COMC escreve a versão depois do segmento "Base": "… - Jungle - [Base] - Pokemon League".
+_HINT_TAIL_RE = re.compile(r"\bBase\b\]?\s+-\s+(.+)$", re.I)
+_PRODUCT_QUAL_RE = re.compile(r"\([^)]*\)?|\[[^\]]*\]?")
 _NAME_SURE = 80.0  # abaixo disto (e sem um nome contido no outro) é provável outra carta
 
 
@@ -177,7 +184,76 @@ def _variant_issue(listing: ComcListing, card: TcgCard, sub_type: str) -> str:
     return ", ".join(out)
 
 
+def _prints(text: str) -> set[str]:
+    """Carimbo, liga, campeonato… citados. "Staff Stamp" = "(Staff)": o token de staff/prerelease já o confere."""
+    found = {t for t, rx in _PRINT_RE.items() if rx.search(text)}
+    return found - {"stamped"} if variant_tokens(text) & {"staff", "prerelease"} else found
+
+
+def _odd_words(text: str, product: TcgProduct) -> set[str]:
+    """Palavras de um qualificador que podem ser outra impressão. Não são: variante com token próprio, padrão
+    especial, arte/raridade, letra solta ("Unown (A)") e o número da própria carta."""
+    tokens = variant_tokens(text)
+    words = set(normalize_name(NON_HOLO_RE.sub(" ", strip_known_variants(text))).split())
+    words -= _GENERIC_QUALIFIERS | _VARIANT_LEFTOVERS | _SAME_CARD_WORDS | {"unlimited"}
+    if tokens & {"staff", "prerelease"}:
+        words -= {"stamp", "stamped"}
+    if "promo" in tokens:
+        words -= {"black", "star"}
+    own = {parse_number(product.number), parse_set_total(product.number)}
+    return {w for w in words if not (len(w) == 1 and w.isalpha()) and parse_number(w) not in own}
+
+
+def _hint_tail(listing: ComcListing) -> str:
+    m = _HINT_TAIL_RE.search(listing.set_hint or "")
+    return m.group(1) if m else ""
+
+
+def _product_quals(product: TcgProduct) -> str:
+    """Qualificadores do nome no TCGplayer, sem o professor de "Professor's Research (Professor Oak)"."""
+    quals = _PRODUCT_QUAL_RE.findall(product.name)
+    if normalize_name(product.name).startswith("professor"):
+        quals = [q for q in quals if not normalize_name(q).startswith("professor ")]
+    return " ".join(quals)
+
+
 def _variation_issue(listing: ComcListing, card: TcgCard) -> str:
+    """Versão que só um dos lados nomeia, ou "". Vale em qualquer fonte de preço (carta solta, LP e slab): do lado
+    da oferta, ``listing.variation``, o fim do set ("… - Base - Pokemon League") e o carimbo em qualquer campo;
+    do lado do produto, o que está entre parênteses ("Pikachu (Red Cheeks)")."""
+    product = card.product
+    known = set(normalize_name(f"{product.name} {product.set_name}").split())
+    prints = _prints(_signal(listing)) - _prints(f"{product.name} {product.set_name}")
+    if variant_tokens(product.name) & {"staff", "prerelease"}:
+        prints.discard("stamped")
+    only_offer = prints | (_odd_words(_hint_tail(listing), product) - known)
+    unnamed = _unnamed_variation(listing, card)
+    only_offer = {t for t in only_offer if not set(t.split()) <= set(normalize_name(unnamed).split())}
+    quals = _product_quals(product)
+    said = _signal(listing) + " " + (listing.variation or "")
+    only_ref = variant_tokens(quals) - variant_tokens(said)
+    only_ref |= _odd_words(quals, product) - set(normalize_name(said).split())
+    if variant_tokens(said) & {"staff", "prerelease"}:
+        only_ref -= {"stamp", "stamped"}
+    return ", ".join(filter(None, [
+        unnamed,
+        *(f"{t} só na oferta" for t in sorted(only_offer)), *(f"{t} só na referência" for t in sorted(only_ref))]))
+
+
+def sales_page_issue(listing: ComcListing, product: TcgProduct, url: str) -> str:
+    """LP e slab: a oferta e o produto podem dizer "(Stamped)" e o preço vir da página da carta COMUM. O que os
+    dois nomeiam tem de estar no endereço da página que deu o preço. Staff, 1st e afins ficam fora: a venda já
+    precisa repetir o token deles no título."""
+    slug = set(normalize_name(unquote(url or "").rsplit("/", 1)[-1]).split())
+    words = _odd_words(f"{_product_quals(product)} {listing.variation} {_hint_tail(listing)}", product)
+    words -= set(normalize_name(f"{clean_card_name(product.name)} {product.set_name}").split())
+    in_set = _prints(product.set_name) | _prints(clean_card_name(product.name))       # "Unfair Stamp" é o nome da carta
+    words |= {p for p in _prints(f"{_signal(listing)} {product.name}") - in_set if not set(p.split()) <= slug}
+    missing = sorted(words - slug)
+    return f"página de vendas sem {', '.join(missing)}" if missing else ""
+
+
+def _unnamed_variation(listing: ComcListing, card: TcgCard) -> str:
     """Versão especial da oferta (``listing.variation``) que o produto não nomeia, ou "".
     1st/staff/prerelease… e o padrão especial saem do texto: já são conferidos à parte
     (``_variant_issue``). O que sobra ("Pokemon League") ainda precisa estar no produto."""

@@ -1,5 +1,14 @@
 # Changelog
 
+## Sem versão — 2026-12-24 — versão da carta conferida também em LP e slab
+
+- **Versão só no set da oferta** ("… - Base - Stamped", "- Pokemon League", "- Prize Pack") vai para conferir em NM, LP e slab.
+- **Versão só no nome do produto** ("(Red Cheeks)", "(Prize Pack)", "(Stamped)") também. Arte, raridade, número da carta e
+  letra não contam.
+- **LP e slab:** se a oferta e o produto dizem "(Stamped)", mas o preço veio da página da carta comum, a linha vai para conferir.
+- **Trainer com nome de bola:** a venda só sai da mediana quando cita outra carta. "GEM MT", "Low Pop" e "Free Shipping"
+  não a descartam mais. Os nomes de Pokémon ficam em `comc_scanner/pokemon_names.py`; geração nova: acrescentar lá.
+
 ## Sem versão — 2026-12-24 — planilha e pasta das páginas salvas
 
 - **Texto do vendedor no CSV:** o que começa com "=", "+", "-" ou "@" ganha um apóstrofo e não vira fórmula no Excel.
