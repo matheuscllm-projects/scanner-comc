@@ -338,7 +338,7 @@ def _version_doubts(listing: ComcListing, card: TcgCard, index: TcgIndex, sub_us
     if vague:
         out.append(f"{' '.join(sorted(vague[0]))} não diz qual é a versão")
     out += _finish_doubts(said, tuple(card.subtypes), sub_used, product.rarity or "")
-    if named or said & {"reverse", "1st"}:
+    if named or said:                                   # compara com os outros produtos da carta E com os outros acabamentos do próprio
         name = normalize_name(clean_card_name(product.name))
         same = [c for c in index.by_set_number.get((index.resolve_set(product.set_name), parse_number(product.number)), [])
                 if normalize_name(clean_card_name(c.product.name)) == name]

@@ -255,7 +255,11 @@ def _priced(prices, name="Eevee"):
     ("Reverse Holo", {"Eevee": {"Normal": None, "Reverse Holofoil": 100.0}}, "Reverse mais cara: conferir à mão"),
     ("1st Edition", {"Eevee": {"Unlimited": 10.0, "1st Edition": 100.0}}, "versão mais cara que a mais barata da carta"),
     ("Master Ball", {"Eevee": {"Holofoil": 10.0}, "Eevee (Master Ball Pattern)": {"Holofoil": 100.0}}, "versão mais cara que a mais barata da carta"),
-    ("Reverse Holo", {"Eevee": {"Normal": 120.0, "Reverse Holofoil": 100.0}}, None)])
+    ("Reverse Holo", {"Eevee": {"Normal": 120.0, "Reverse Holofoil": 100.0}}, None),
+    ("Holo", {"Eevee": {"Normal": 5.0, "Holofoil": 100.0}}, "versão mais cara que a mais barata da carta"),
+    ("Foil", {"Eevee": {"Normal": None, "Holofoil": 100.0}}, "versão mais cara que a mais barata da carta"),
+    ("Non-Holo", {"Eevee": {"Normal": 100.0, "Holofoil": 5.0}}, "versão mais cara que a mais barata da carta"),
+    ("Holo", {"Eevee": {"Normal": 120.0, "Holofoil": 100.0}}, None)])
 def test_versao_mais_cara_vai_a_conferir(scan, term, prices, reason):
     deal = scan(_priced(prices), next(iter(_offers((term,), NM, False))), NM)
     assert deal.review_reasons == ((reason,) if reason else ())
