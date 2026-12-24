@@ -60,8 +60,8 @@ idioma. O scanner nunca calcula margem cruzando idiomas.
 Marcadores de idioma também são reconhecidos nas URLs COMC. Configurações inválidas
 em `COMC_LANGUAGES` ou `RAW_CONDITIONS` interrompem a execução com erro explícito.
 
-Além dos filtros, três guardas conservadoras apenas mudam o status para
-`MATCH_REVIEW`: divergência superior a 40% entre o TCGplayer market e a mediana de
+Além dos filtros, três guardas conservadoras mudam o status para `MATCH_REVIEW` (a oferta vai
+para a lista "A conferir", sem margem e fora do ranking, do Top N e dos totais): divergência superior a 40% entre o TCGplayer market e a mediana de
 vendas raw do PriceCharting (`RAW_PLAUSIBILITY=true`) e desconto de pelo menos 60%
 (`EXTREME_DISCOUNT_PERCENT=60`). Desde a 0.6.0 há uma terceira, sem rede: o market do
 TCGplayer muito acima do preço médio ou do menor anúncio do próprio TCGplayer. Nenhuma

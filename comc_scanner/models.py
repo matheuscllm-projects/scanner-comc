@@ -7,6 +7,20 @@ from .ranking import UNRANKED, compute_metrics
 
 STATUS_OK = "OK"
 STATUS_REVIEW = "MATCH_REVIEW"
+# "Na dúvida, excluir a oferta do cálculo de arbitragem" (Matheus, 24/12/2026): a linha em revisão sai sem estes campos.
+CALC_FIELDS = frozenset({
+    "margin_pct", "roi_pct", "spread_abs", "profit_abs", "grading_breakeven_pct", "grading_spread_top",
+    "grading_spread_second", "grading_ev", "grading_ev_roi_pct", "grading_pts_pokemon", "grading_pts_scarcity",
+    "grading_pts_demand", "grading_pts_economy", "grading_score"})
+
+
+def without_calc(row: dict) -> dict:
+    return {k: None if k in CALC_FIELDS else v for k, v in row.items()}
+
+
+def stored_review(row: dict) -> list[str]:
+    """Motivos já gravados na linha em revisão. Sem a margem, recalcular perderia o "desconto-extremo" e a daria por OK."""
+    return str(row.get("review_reasons") or "").split(" · ") if row.get("status") == STATUS_REVIEW and row.get("review_reasons") else []
 
 # Chave da nota (como gravada em ComcListing.grade) → rótulo de entrega.
 _GRADE_QUALIFIER_LABELS = (
@@ -189,4 +203,4 @@ class Deal:
         }
         if self.grading is not None:
             row.update(self.grading.as_row())
-        return row
+        return without_calc(row) if self.status == STATUS_REVIEW else row

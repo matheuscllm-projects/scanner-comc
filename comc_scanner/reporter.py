@@ -16,7 +16,7 @@ Idioma | Tipo | Ref | Conf | Status | Links
   tcgcsv, raw NM) ou "PC vendas <nota|LP> (n=…, mês..mês)" (PriceCharting: mediana
   de vendas concluídas da mesma carta, variante, certificadora e nota — ou LP);
   JSON antigo: "PC coluna <nota> (antigo)";
-- `Status` = OK ou MATCH_REVIEW + motivos (confiança < trust, slab×ref-raw,
+- `Status` = OK ou MATCH_REVIEW (a conferir: sem margem, ROI, spread, ranking nem Top N) + motivos (confiança < trust, slab×ref-raw,
   preço mid/low, vendas<3, coluna÷vendas, formato antigo) + notas que NÃO mudam
   o status (`baixa-liquidez(365d)`);
 - `Links` = "[oferta](url COMC) · [referência](url onde conferir o preço)".
@@ -33,11 +33,12 @@ import csv
 import json
 import logging
 import time
+from collections import Counter
 from pathlib import Path
 
 from .config import Settings
 from .grading_mode import MARKET_OVER_MID_MAX, classify_grading_row, grading_row_notes, is_grading_row
-from .models import STATUS_OK, STATUS_REVIEW, Deal
+from .models import STATUS_OK, STATUS_REVIEW, Deal, stored_review
 from .ranking import sort_rows
 
 log = logging.getLogger("comc_scanner.reporter")
@@ -134,7 +135,7 @@ FUNNEL_LABELS = [
     ("raw_plausibility_missing", "Raw aprovadas sem ≥3 vendas de carta solta para plausibilidade"),
     ("raw_plausibility_error", "Raw aprovadas com ERRO na fonte PriceCharting na plausibilidade"),
     ("ok", "Aprovadas OK (antes da dedupe)"),
-    ("review", "Aprovadas MATCH_REVIEW (antes da dedupe)"),
+    ("review", "A conferir, fora do cálculo (antes da dedupe)"),
     ("low_confidence", "Balde low-confidence (antes da dedupe)"),
     ("dedup_dropped", "Duplicadas removidas (mesma listagem vista mais de uma vez)"),
     ("listing_errors", "Listagens com erro interno (puladas)"),
@@ -228,6 +229,8 @@ def classify_row(row: dict, trust: float = TRUST_CONFIDENCE,
     - `desconto-extremo(≥N%)` — desconto ≥ `extreme_pct`: bom demais, revisar (nunca descartar).
     Baixa liquidez (≥3 vendas só em 365 dias) NÃO entra aqui — é nota (`row_notes`).
     """
+    if stored := stored_review(row):
+        return STATUS_REVIEW, stored
     reasons: list[str] = []
     if row.get("unpriced_reason"):
         reasons.append(str(row["unpriced_reason"]))
@@ -363,6 +366,8 @@ def render_row_line(row: dict, rank: int, trust: float = TRUST_CONFIDENCE,
     if "spread_abs" not in row and "profit_abs" in row:
         row["spread_abs"] = row["profit_abs"]
     row["status"] = _status_cell(row, trust, extreme_pct)
+    if row["status"].startswith(STATUS_REVIEW):
+        row.update(margin_pct="—", roi_pct="—", spread_abs="—")
     row["ref_label"] = _ref_label(row)
     row["links"] = _links_cell(row)
     row["seller"] = row.get("seller") or "não identificado"
@@ -443,6 +448,8 @@ def render_grading_row_line(row: dict, rank: int, trust: float = TRUST_CONFIDENC
     row["grading_type"] = " · ".join(p for p in (str(row.get("listing_type") or ""), sub_type) if p)
     row["grading_ref"] = f"PC {row.get('grading_top_ref_label') or ''}".strip()
     row["status"] = _grading_status_cell(row, trust)
+    if row["status"].startswith(STATUS_REVIEW):
+        row.update(grading_score="—", grading_ev_roi="—", grading_breakeven="—")
     row["links"] = _links_cell(row)
     return "| " + " | ".join(_cell(k, row.get(k, "")) for k, _ in _GRADING_COLS) + " |"
 
@@ -453,19 +460,36 @@ def render_grading_table(rows: list[dict], trust: float = TRUST_CONFIDENCE) -> s
     return "\n".join(lines)
 
 
+def review_intro(rows: list[dict], trust: float = TRUST_CONFIDENCE,
+                 extreme_pct: int = EXTREME_DISCOUNT_PERCENT) -> str:
+    """Topo da lista "A conferir": quantas linhas por motivo. Com mais de um motivo, a linha conta só no primeiro."""
+    first = Counter((classify_grading_row(r, trust=trust) if is_grading_row(r) else classify_row(r, trust, extreme_pct))[1][0]
+                    .split("(")[0] for r in rows)
+    return ("> Sem margem nem ROI: confira a carta e o preço nos dois links. Motivo na coluna Status.\n"
+            "> Por motivo (o primeiro de cada linha): " + " · ".join(f"{reason}: {n}" for reason, n in first.most_common()))
+
+
 def render_markdown(deals: list[Deal], label: str, top_n: int,
                     trust: float = TRUST_CONFIDENCE,
                     extreme_pct: int = EXTREME_DISCOUNT_PERCENT) -> str:
-    title = (f"### COMC deals — {label} — top {min(len(deals), top_n) if top_n else len(deals)} "
-             "(ROI bruto → desconto → spread)")
-    if not deals:
-        return title + "\n\n_(nenhum deal acima do limiar ainda)_"
-    rows = sort_rows([d.as_row() for d in deals])[:top_n or None]
-    if rows and all(is_grading_row(r) for r in rows):
-        title = (f"### COMC grading — {label} — {len(rows)} candidatas "
-                 "(pontos → retorno esperado → spread da nota máxima)")
-        return "\n".join([title, "", render_grading_table(rows, trust)])
-    return "\n".join([title, "", render_rows_table(rows, trust, extreme_pct)])
+    all_rows = [d.as_row() for d in deals]
+    grading = bool(all_rows) and all(is_grading_row(r) for r in all_rows)
+
+    def table(rows: list[dict]) -> str:
+        return render_grading_table(rows, trust) if grading else render_rows_table(rows, trust, extreme_pct)
+
+    ok, review = [], []
+    for r in all_rows:
+        status, _ = classify_grading_row(r, trust=trust) if grading else classify_row(r, trust, extreme_pct)
+        (ok if status == STATUS_OK else review).append(r)
+    rows = sort_rows(ok)[:top_n or None]
+    title = (f"### COMC grading — {label} — {len(rows)} candidatas (pontos → retorno esperado → spread da nota máxima)"
+             if grading else f"### COMC deals — {label} — top {len(rows)} (ROI bruto → desconto → spread)")
+    lines = [title, "", table(rows) if rows else "_(nenhum deal acima do limiar ainda)_"]
+    if review:
+        lines += ["", f"### A conferir (fora do cálculo de arbitragem) — {len(review)}", "",
+                  review_intro(review, trust, extreme_pct), "", table(review)]
+    return "\n".join(lines)
 
 
 class Reporter:
@@ -509,13 +533,14 @@ class Reporter:
     def flush(self, deals: list[Deal], label: str, low_confidence: list[Deal] | None = None,
               stats: dict | None = None) -> str:
         """Write latest + timestamped CSV/JSON and print the markdown table."""
-        rows = sort_rows([d.as_row() for d in deals])[: self.settings.top_n or None]
+        rows = sort_rows([d.as_row() for d in deals if d.status != STATUS_REVIEW])[: self.settings.top_n or None]
         rows = [{"rank": i, **r} for i, r in enumerate(rows, 1)]
+        review = [{"rank": None, **d.as_row()} for d in deals if d.status == STATUS_REVIEW]   # na ordem da coleta, fora do Top N
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         rdir = self.settings.results_dir
 
-        self._write_csv(rows, rdir / f"comc_deals_{label}_latest.csv")
-        self._write_csv(rows, rdir / f"comc_deals_{label}_{stamp}.csv")
+        self._write_csv(rows + review, rdir / f"comc_deals_{label}_latest.csv")
+        self._write_csv(rows + review, rdir / f"comc_deals_{label}_{stamp}.csv")
         payload = {
             "scope": label,
             "generated_utc": stamp,
@@ -536,10 +561,11 @@ class Reporter:
             "count": len(rows),
             "funnel": dict(stats or {}),
             "deals": rows,
+            "review": review,
             "unpriced_review": list(self.unpriced.values()),
             "coverage": self.coverage,
             "scan_raw": self.settings.scan_raw, "scan_slabs": self.settings.scan_slabs,
-            "low_confidence": sort_rows([d.as_row() for d in (low_confidence or [])]),
+            "low_confidence": [d.as_row() for d in (low_confidence or [])],
         }
         self._write_json(payload, rdir / f"comc_deals_{label}_latest.json")
         self._write_json(payload, rdir / f"comc_deals_{label}_{stamp}.json")

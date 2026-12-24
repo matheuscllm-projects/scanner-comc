@@ -1,5 +1,15 @@
 # Changelog
 
+## Sem versão — 2026-12-24 — "a conferir" fora do cálculo de arbitragem
+
+- Regra do Matheus: "Na dúvida, excluir a oferta do cálculo de arbitragem." Toda linha `MATCH_REVIEW` sai **sem margem, ROI nem
+  spread** (no modo grading, sem pontos, retorno, empate nem valor esperado) e fica fora do ranking, do Top N, dos totais e do
+  `--sensitivity`. Ela aparece só em "A conferir", na ordem da coleta, com os dois preços, os dois links e o motivo.
+- O topo da lista conta as linhas por motivo; com mais de um, a linha conta só no primeiro.
+- **JSON:** as linhas a conferir saíram de `deals` para `review`; `count` conta só as OK. **CSV:** vêm depois das OK, com o status e
+  sem margem. JSON antigo é lido do mesmo jeito.
+- Nenhuma trava mudou: as mesmas ofertas são marcadas. Só mudou o destino delas.
+
 ## Sem versão — 2026-12-24 — um leitor só para a versão da carta
 
 - **Descrição da oferta:** "Snowflake", "Red Cheeks", "Cracked Ice" ou outra palavra a mais escrita só na descrição manda a oferta

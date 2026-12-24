@@ -295,7 +295,7 @@ def _two_groups(tmp_path, own_first, price):
 def test_offer_priced_in_its_own_group_leaves_the_unpriced_list(tmp_path, monkeypatch, own_first, price, deals):
     monkeypatch.setattr(pl, "product_page_url", lambda *a, **k: None)
     sc, saved = _two_groups(tmp_path, own_first, price)
-    assert len(saved["deals"]) == deals and saved["unpriced_review"] == []
+    assert len(saved["deals"] + saved["review"]) == deals and saved["unpriced_review"] == []
     assert sc.stats["skip_other_set"] == 0
 
 

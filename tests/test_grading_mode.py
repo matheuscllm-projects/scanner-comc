@@ -433,10 +433,11 @@ def test_summary_grading_delivery_has_two_buckets_and_the_assumptions():
     rows = [_row(card_number="Charmander 9/108"),
             _row(card_number="Machoke 58/108", grading_ev=-3.0, grading_ev_roi_pct=-4.8)]
     md = comc_summary.build_markdown(_payload(rows), group=9)
-    ok_part, review_part = md.split(comc_summary.GRADING_REVIEW_TITLE)
+    ok_part, review_part = md.split(comc_summary.REVIEW_TITLE)
     assert comc_summary.GRADING_OK_TITLE in ok_part
     assert "Charmander 9/108" in ok_part and "Machoke 58/108" in review_part
-    assert "VE<0" in review_part
+    machoke = [c.strip() for c in next(ln for ln in review_part.splitlines() if "Machoke" in ln).split("|")]
+    assert machoke[2] == machoke[3] == "—" and "> Por motivo (o primeiro de cada linha): VE<0: 1" in review_part
     assert "Rota: PSA 10 (2ª nota: PSA 9) · custo de graduar: US$59.0" in md
     assert "teto COMC: US$100.0 · piso: US$sem piso" in md
     assert "Grading: nem a nota máxima paga o custo total (COMC + graduar): 120" in md
@@ -450,7 +451,7 @@ def test_grading_table_shows_nd_never_a_made_up_zero():
     cells = [c.strip() for c in line.strip("|").split("|")]
     header = [c.strip() for c in render_grading_table([]).splitlines()[0].strip("|").split("|")]
     by = dict(zip(header, cells))
-    assert by["Retorno esperado%"] == "n/d" and by["Taxa nota máx%"] == "n/d"
+    assert by["Retorno esperado%"] == "—" and by["Taxa nota máx%"] == "n/d"       # a conferir: sem retorno
     assert by["Pop nota máx/total"] == "n/d" and by["2ª nota$"] == "n/d (PSA 9)"
     assert by["Nota máx$"] == "600.00 (PSA 10)" and by["Custo$"] == "62.88"
     assert by["Tipo"] == "Raw NM · Reverse Holofoil"

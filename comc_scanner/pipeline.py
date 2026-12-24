@@ -37,7 +37,7 @@ from .iconic import match_iconic
 from .languages import detect_language, language_label
 from .margin import gross_margin
 from .matcher import match, pattern_issue, sales_page_issue
-from .models import Deal
+from .models import STATUS_OK, STATUS_REVIEW, Deal
 from .normalize import normalize_set, set_aliases
 from .pricecharting_client import (PcError, PcPageNotSaved, graded_reference, grading_snapshot, has_pattern, page_words,
                                    product_page_url, raw_condition_reference, raw_plausibility,
@@ -96,15 +96,13 @@ class BestDeals:
             bucket[key] = deal
         return False
 
-    @staticmethod
-    def _ranked(deals: list[Deal]) -> list[Deal]:
-        return sorted(deals, key=lambda d: sort_key(d.as_row()))
-
     def qualifying(self) -> list[Deal]:
-        return self._ranked(list(self.best.values()))
+        """As certas na ordem do ranking; depois as "a conferir", na ordem da coleta."""
+        review = [d for d in self.best.values() if d.status == STATUS_REVIEW]
+        return sorted((d for d in self.best.values() if d.status != STATUS_REVIEW), key=lambda d: sort_key(d.as_row())) + review
 
     def low_conf(self) -> list[Deal]:
-        return self._ranked(list(self.low.values()))[: self.top_n or None]
+        return list(self.low.values())
 
 
 def _grade_from_key(key: str | None) -> Grade | None:
@@ -665,13 +663,15 @@ class Scanner:
         deal.ref_url = snap.url
         self._check_sales_page(deal)
         status, reasons = classify_grading_row(deal.as_row(), trust=s.trust_confidence)
+        return self._settle(deal, status, reasons, st)
+
+    def _settle(self, deal: Deal, status: str, reasons: list[str], st: FunnelStats) -> Deal:
+        """Grava o status da linha: é ele que as saídas leem para deixá-la dentro ou fora do cálculo."""
+        low = deal.match_confidence < self.settings.min_match_confidence
+        if low and status == STATUS_OK:
+            status, reasons = STATUS_REVIEW, [f"confiança<{self.settings.min_match_confidence:.2f}"]
         deal.status, deal.review_reasons = status, tuple(reasons)
-        if deal.match_confidence < s.min_match_confidence:
-            st.bump("low_confidence")
-        elif status == "OK":
-            st.bump("ok")
-        else:
-            st.bump("review")
+        st.bump("low_confidence" if low else "ok" if status == STATUS_OK else "review")
         return deal
 
     def _is_lp(self, listing) -> bool:
@@ -846,14 +846,7 @@ class Scanner:
                     deal.raw_check = "error" if link_failed else "missing"
         status, reasons = classify_row(deal.as_row(), trust=s.trust_confidence,
                                        extreme_pct=s.extreme_discount_percent)
-        deal.status, deal.review_reasons = status, tuple(reasons)
-        if deal.match_confidence < s.min_match_confidence:
-            st.bump("low_confidence")
-        elif status == "OK":
-            st.bump("ok")
-        else:
-            st.bump("review")
-        return deal
+        return self._settle(deal, status, reasons, st)
 
     # --- scan ----------------------------------------------------------------
     @staticmethod
@@ -1046,7 +1039,7 @@ class Scanner:
             # SEMPRE grava o que foi encontrado (inclusive em erro inesperado): o JSON
             # `_latest` nunca fica desatualizado em silêncio.
             self.reporter.flush(best.qualifying(), label, best.low_conf(), stats=self.stats)
-            log.info("Scan '%s': %d deals (%d OK, %d MATCH_REVIEW, %d low-confidence, "
+            log.info("Scan '%s': %d deals (%d OK, %d a conferir, %d low-confidence, "
                      "%d erros de listagem, %d erros PriceCharting).",
                      label, len(best.qualifying()), self.stats["ok"], self.stats["review"],
                      self.stats["low_confidence"], self.stats["listing_errors"],

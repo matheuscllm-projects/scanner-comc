@@ -81,7 +81,8 @@ def _section(md: str, title: str) -> str:
 def test_split_buckets_by_status_and_ranking():
     ok, review, n_low = split_buckets(_payload())
     assert [r["card"] for r in ok] == ["Charizard ex"]
-    assert [r["card"] for r in review] == ["Dragonite", "Mewtwo", "Gengar"]  # ROI desc
+    assert [r["card"] for r in review] == ["Mewtwo", "Gengar", "Dragonite"]  # ordem do arquivo, sem ranking
+    assert all(r["margin_pct"] is r["roi_pct"] is r["spread_abs"] is None for r in review)
     assert n_low == 1
 
 
@@ -102,7 +103,7 @@ def test_markdown_has_both_sections_all_rows_and_links():
 def test_header_counts_scope_funnel_and_thresholds():
     md = build_markdown(_payload(), group=1)
     assert "grupo 1" in md
-    assert "OK: 1 · MATCH_REVIEW: 3 (sendo 1 do balde low-confidence)" in md
+    assert "OK: 1 · A conferir, fora do cálculo: 3 (sendo 1 do balde low-confidence)" in md
     assert "Desconto mínimo: 20%" in md and "piso US$10.0" in md
     assert "condições: NM, LP, EX-NM; EX-NM sem preço presumido; LP só com referência LP" in md
     assert "idiomas: en" in md
@@ -220,7 +221,7 @@ def test_delivery_uses_the_runs_trust_confidence_not_module_default():
 
 def test_legacy_payload_with_profit_abs_still_renders():
     """JSON gravado antes da PR A: `profit_abs` e `ref_source="pricecharting"` (coluna).
-    A entrega ainda sai, com Spread$ = profit_abs e a linha marcada como formato antigo."""
+    A entrega ainda sai, com a linha a conferir (sem spread) e marcada como formato antigo."""
     payload = _payload()
     row = _row(rank=1, name="Luxray ex", number="195/167", comc=69.25, ref=99.99,
                pokemon="Luxray", prank=40, listing_type="CGC 10 Pristine",
@@ -231,14 +232,14 @@ def test_legacy_payload_with_profit_abs_still_renders():
     ok, review, _ = split_buckets(payload)
     assert ok == [] and [r["card"] for r in review] == ["Luxray ex"]
     line = next(ln for ln in build_markdown(payload).splitlines() if "Luxray" in ln)
-    assert "| 30.74 | Luxray |" in line and "ref=coluna(antigo)" in line
+    assert "| — | — | 69.25 |" in line and "| — | Luxray |" in line and "ref=coluna(antigo)" in line
     assert "| PC coluna CGC 10 PRISTINE (antigo) |" in line
 
 
 # ── modo diagnóstico --sensitivity ──────────────────────────────────────────────
 
 OP_OK = "## 🟢 ≥20% — candidato comercial (sujeito às demais validações)"
-OP_REVIEW = "## ⚠️ ≥20% — MATCH_REVIEW"
+OP_REVIEW = REVIEW_TITLE
 DIAG_15 = "## 🔬 Diagnóstico 15–19,99% — NÃO é oportunidade"
 DIAG_10 = "## 🔬 Diagnóstico 10–14,99% — NÃO é oportunidade"
 
@@ -279,15 +280,13 @@ def test_parse_sensitivity_requires_ascending_positive_ints():
 def test_sensitivity_counts_table_and_sections():
     md = build_markdown(_sensitivity_payload(), group=3, sensitivity=[10, 15, 20])
     assert "Modo diagnóstico: scan com desconto mínimo 10% · limiar operacional 20%" in md
-    assert "| Limiar | OK | MATCH_REVIEW | Total |" in md
-    assert "| ≥20% | 1 | 1 | 2 |" in md
-    assert "| ≥15% | 2 | 2 | 4 |" in md
-    assert "| ≥10% | 4 | 2 | 6 |" in md
+    assert "| Limiar | OK |" in md
+    assert "| ≥20% | 1 |\n| ≥15% | 2 |\n| ≥10% | 4 |" in md
     for title in (OP_OK, OP_REVIEW, DIAG_15, DIAG_10):
         assert title in md, title
-    order = [md.index(t) for t in (OP_OK, OP_REVIEW, DIAG_15, DIAG_10)]
+    order = [md.index(t) for t in (OP_OK, DIAG_15, DIAG_10, OP_REVIEW)]
     assert order == sorted(order)
-    assert CLEAN_TITLE not in md and REVIEW_TITLE not in md
+    assert CLEAN_TITLE not in md
 
 
 def test_sensitivity_band_membership_is_by_discount_pct():
@@ -297,13 +296,12 @@ def test_sensitivity_band_membership_is_by_discount_pct():
     d15 = _section(md, DIAG_15)
     d10 = _section(md, DIAG_10)
     assert "Charizard ex" in op_ok and "Mewtwo" not in op_ok and "Blastoise" not in op_ok
-    assert "Mewtwo" in op_rev and "Charizard" not in op_rev and "Blastoise" not in op_rev
-    assert "Blastoise" in d15 and "Venusaur" in d15  # 19,99 e 15,00 na faixa 15–19,99
+    assert "Mewtwo" in op_rev and "Venusaur" in op_rev and "Charizard" not in op_rev and "Blastoise" not in op_rev
+    assert "Blastoise" in d15 and "Venusaur" not in d15  # 19,99 na faixa; a de 15,00 está a conferir
     assert "Charizard" not in d15 and "Gengar" not in d15
     assert "Gengar" in d10 and "Pikachu" in d10 and "Venusaur" not in d10
     assert "Snorlax" not in md  # 9,5% < menor limiar: fora de todas as faixas
-    # status continua na coluna nas faixas diagnósticas (OK e MATCH_REVIEW juntos)
-    assert "| OK |" in d15 and "MATCH_REVIEW · confiança<0.90" in d15
+    assert "| OK |" in d15 and "MATCH_REVIEW" not in d15 + d10 + op_ok
     # toda linha da ferramenta tem os 2 links
     for ln in _table_lines(md):
         assert "[oferta](https://www.comc.com/" in ln and "[referência](https://" in ln
@@ -316,7 +314,7 @@ def test_sensitivity_placeholders_and_single_threshold():
     md = build_markdown(payload, sensitivity=[10, 15, 20])
     assert "_(nenhuma linha neste balde)_" in _section(md, OP_REVIEW)
     assert "_(nenhuma linha neste balde)_" in _section(md, DIAG_15)
-    assert "| ≥20% | 1 | 0 | 1 |" in md and "| ≥10% | 1 | 0 | 1 |" in md
+    assert "| ≥20% | 1 |" in md and "| ≥10% | 1 |" in md
     md1 = build_markdown(payload, sensitivity=[20])
     assert OP_OK in md1 and OP_REVIEW in md1 and "Diagnóstico" not in md1
     assert "limiar operacional 20%" in md1
@@ -344,7 +342,7 @@ def test_cli_sensitivity_flag(tmp_path, capsys):
     assert comc_summary.main([str(src), "-o", str(out), "--group", "3",
                               "--sensitivity", "10,15,20"]) == 0
     text = out.read_text(encoding="utf-8")
-    assert OP_OK in text and DIAG_10 in text and "| ≥15% | 2 | 2 | 4 |" in text
+    assert OP_OK in text and DIAG_10 in text and "| ≥15% | 2 |" in text
     assert "Diagnóstico 15–19,99%" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         comc_summary.main([str(src), "-o", str(out), "--sensitivity", "20,10"])

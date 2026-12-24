@@ -342,8 +342,10 @@ def classify_grading_row(row: dict, trust: float = 0.90) -> tuple[str, list[str]
                                 (a cópia pode ser melhor que a média: conferir o scan);
     - `retorno-extremo(≥N%)`  — retorno esperado ≥ ``EXTREME_EV_ROI_PERCENT``: bom
                                 demais, conferir as vendas da nota máxima (nunca descartar)."""
-    from .models import STATUS_OK, STATUS_REVIEW  # import tardio (evita ciclo)
+    from .models import STATUS_OK, STATUS_REVIEW, stored_review  # import tardio (evita ciclo)
 
+    if stored := stored_review(row):
+        return STATUS_REVIEW, stored
     reasons: list[str] = []
     conf = _num(row, "confidence") or 0.0
     if conf < trust:

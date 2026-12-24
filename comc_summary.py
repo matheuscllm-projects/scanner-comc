@@ -11,16 +11,15 @@ Uso:
 
 O formato da tabela tem UMA fonte de verdade: ``comc_scanner/reporter.py``
 (``render_rows_table``/``render_row_line``). Este script só divide as linhas em
-baldes — 🟢 OK vs ⚠️ MATCH_REVIEW (validar manualmente) —, ambos na ordem do
-ranking (ROI bruto → desconto → spread → popularidade do Pokémon), e escreve o
-cabeçalho com o funil do scan. Todas as linhas aparecem; links vêm das colunas
+baldes — 🟢 OK, na ordem do ranking (ROI bruto → desconto → spread → popularidade do
+Pokémon), e ⚠️ A conferir (MATCH_REVIEW), fora do cálculo: sem margem, ROI, spread,
+ranking, Top N nem contagem por limiar —, e escreve o cabeçalho com o funil do scan. Todas as linhas aparecem; links vêm das colunas
 ``comc_url``/``ref_url`` do JSON. Sem recomendação de compra.
 
 ``--sensitivity 10,15,20`` (modo diagnóstico): o MAIOR limiar é o operacional
-(faixa ≥20% = candidato comercial OK / MATCH_REVIEW); as faixas abaixo
-(15–19,99%, 10–14,99%) são só diagnóstico — NÃO são oportunidade — e saem com
-TODAS as linhas da faixa, status na coluna, mais uma tabela de contagens por
-limiar. Faixa = coluna Margem venda % (``margin_pct``).
+(faixa ≥20% = candidato comercial OK); as faixas abaixo (15–19,99%, 10–14,99%)
+são só diagnóstico — NÃO são oportunidade —, mais uma tabela de contagens por
+limiar. Só linhas OK; as "a conferir" saem na lista delas. Faixa = coluna Margem venda % (``margin_pct``).
 """
 from __future__ import annotations
 
@@ -30,16 +29,14 @@ import sys
 from pathlib import Path
 
 from comc_scanner import groups
-from comc_scanner.models import STATUS_OK
+from comc_scanner.models import STATUS_OK, STATUS_REVIEW, without_calc
 from comc_scanner.ranking import sort_rows
 from comc_scanner.grading_mode import classify_grading_row, plan_for
 from comc_scanner.reporter import (EXTREME_DISCOUNT_PERCENT, TRUST_CONFIDENCE, classify_row,
-                                   funnel_lines, render_grading_table, render_rows_table)
+                                   funnel_lines, render_grading_table, render_rows_table, review_intro)
 
 CLEAN_TITLE = "## 🟢 Oportunidades OK (match confiável + preço de referência real)"
-REVIEW_TITLE = ("## ⚠️ MATCH_REVIEW — validar manualmente (confiança baixa, preço mid/low, "
-                "vendas<3, coluna÷vendas, TCG÷vendas-raw, market÷médio, "
-                "market÷menor-anúncio ou desconto extremo)")
+REVIEW_TITLE = "## ⚠️ A conferir (fora do cálculo de arbitragem)"
 EMPTY_BUCKET = "_(nenhuma linha neste balde)_"
 
 
@@ -61,25 +58,32 @@ def _extreme(payload: dict) -> int:
         return EXTREME_DISCOUNT_PERCENT
 
 
-def split_buckets(payload: dict) -> tuple[list[dict], list[dict], int]:
-    """(ok, review, n_low_confidence): OK = status OK pela mesma regra do reporter
-    (com o `trust_confidence` do run); todo o resto (MATCH_REVIEW + balde
-    low_confidence) vai para revisão — nunca é dropado. Ambos na ordem do ranking."""
-    trust, extreme = _trust(payload), _extreme(payload)
-    deals = list(payload.get("deals") or [])
+def _split(payload: dict, classify) -> tuple[list[dict], list[dict], int]:
     low_conf = list(payload.get("low_confidence") or [])
     ok: list[dict] = []
     review: list[dict] = []
-    for row in deals:
-        status, _ = classify_row(row, trust=trust, extreme_pct=extreme)
-        (ok if status == STATUS_OK else review).append(row)
-    review.extend(low_conf)
-    return sort_rows(ok), sort_rows(review), len(low_conf)
+    for row in [*(payload.get("deals") or []), *(payload.get("review") or []), *low_conf]:
+        status, reasons = classify(row)
+        if status == STATUS_OK and not any(row is r for r in low_conf):
+            ok.append(row)
+        else:   # JSON antigo ainda traz a margem: sai aqui, com o motivo gravado
+            review.append({**without_calc(row), "status": STATUS_REVIEW, "review_reasons": " · ".join(reasons or ["confiança baixa"])})
+    return sort_rows(ok), review, len(low_conf)
+
+
+def split_buckets(payload: dict) -> tuple[list[dict], list[dict], int]:
+    """(ok, a conferir, n_low_confidence): OK = status OK pela mesma regra do reporter (com o
+    `trust_confidence` do run), na ordem do ranking; todo o resto (MATCH_REVIEW + balde low_confidence)
+    vai para "A conferir", sem margem e na ordem do arquivo — nunca é dropado."""
+    trust, extreme = _trust(payload), _extreme(payload)
+    return _split(payload, lambda row: classify_row(row, trust=trust, extreme_pct=extreme))
 
 
 def _section(title: str, rows: list[dict], trust: float,
              extreme: int = EXTREME_DISCOUNT_PERCENT) -> list[str]:
     lines = [title, ""]
+    if title == REVIEW_TITLE and rows:
+        lines += [review_intro(rows, trust, extreme), ""]
     lines.append(render_rows_table(rows, trust, extreme) if rows else EMPTY_BUCKET)
     lines.append("")
     return lines
@@ -158,31 +162,23 @@ def _in_band(row: dict, lo: int, hi: int | None) -> bool:
     return d >= lo and (hi is None or d < hi)
 
 
-def sensitivity_counts(ok: list[dict], review: list[dict], thresholds: list[int]) -> list[str]:
-    """Tabela `| Limiar | OK | MATCH_REVIEW | Total |` acumulada (≥20, ≥15, ≥10)."""
-    lines = ["| Limiar | OK | MATCH_REVIEW | Total |", "| --- | --- | --- | --- |"]
-    for t in sorted(thresholds, reverse=True):
-        n_ok = sum(1 for r in ok if _discount(r) >= t)
-        n_rev = sum(1 for r in review if _discount(r) >= t)
-        lines.append(f"| ≥{t}% | {n_ok} | {n_rev} | {n_ok + n_rev} |")
+def sensitivity_counts(ok: list[dict], thresholds: list[int]) -> list[str]:
+    """Tabela `| Limiar | OK |` acumulada (≥20, ≥15, ≥10)."""
+    lines = ["| Limiar | OK |", "| --- | --- |"]
+    lines += [f"| ≥{t}% | {sum(1 for r in ok if _discount(r) >= t)} |" for t in sorted(thresholds, reverse=True)]
     return lines
 
 
-def sensitivity_sections(ok: list[dict], review: list[dict], thresholds: list[int],
-                         trust: float,
+def sensitivity_sections(ok: list[dict], thresholds: list[int], trust: float,
                          extreme: int = EXTREME_DISCOUNT_PERCENT) -> list[str]:
-    """Seções do modo diagnóstico: faixa operacional em 2 baldes (OK / MATCH_REVIEW) e
-    cada faixa diagnóstica com TODAS as suas linhas (OK e MATCH_REVIEW juntas, status
-    na coluna), sempre via `render_rows_table` — nunca tabela à mão."""
+    """Seções do modo diagnóstico, só com linhas OK, sempre via `render_rows_table` — nunca tabela à mão."""
     lines: list[str] = []
     for lo, hi in sensitivity_bands(thresholds):
         if hi is None:
             lines += _section(f"## 🟢 ≥{lo}% — candidato comercial (sujeito às demais validações)",
                               [r for r in ok if _in_band(r, lo, hi)], trust, extreme)
-            lines += _section(f"## ⚠️ ≥{lo}% — MATCH_REVIEW",
-                              [r for r in review if _in_band(r, lo, hi)], trust, extreme)
         else:
-            rows = sort_rows([r for r in ok + review if _in_band(r, lo, hi)])
+            rows = [r for r in ok if _in_band(r, lo, hi)]
             lines += _section(f"## 🔬 Diagnóstico {lo}–{_pct_br(hi - 0.01)}% — NÃO é oportunidade",
                               rows, trust, extreme)
     return lines
@@ -192,9 +188,6 @@ def sensitivity_sections(ok: list[dict], review: list[dict], thresholds: list[in
 
 GRADING_OK_TITLE = ("## 🟢 Candidatas OK (carta identificada, nota máxima com ≥3 vendas, "
                     "censo utilizável, valor esperado ≥ 0)")
-GRADING_REVIEW_TITLE = ("## ⚠️ REVISAR — validar manualmente (confiança baixa, valor cru "
-                        "mid/low, vendas<3, censo ausente/fino/aproximado, VE<0 ou "
-                        "retorno extremo)")
 
 
 def is_grading_payload(payload: dict) -> bool:
@@ -202,26 +195,20 @@ def is_grading_payload(payload: dict) -> bool:
 
 
 def split_grading_buckets(payload: dict) -> tuple[list[dict], list[dict], int]:
-    """(ok, revisar, n_low_confidence) do modo grading, pela mesma regra do scan
+    """(ok, a conferir, n_low_confidence) do modo grading, pela mesma regra do scan
     (`classify_grading_row` com o `trust_confidence` do run). Nada é dropado."""
     trust = _trust(payload)
-    low_conf = list(payload.get("low_confidence") or [])
-    ok: list[dict] = []
-    review: list[dict] = []
-    for row in list(payload.get("deals") or []):
-        status, _ = classify_grading_row(row, trust=trust)
-        (ok if status == STATUS_OK else review).append(row)
-    review.extend(low_conf)
-    return sort_rows(ok), sort_rows(review), len(low_conf)
+    return _split(payload, lambda row: classify_grading_row(row, trust=trust))
 
 
 def _grading_section(title: str, rows: list[dict], trust: float) -> list[str]:
-    return [title, "", render_grading_table(rows, trust) if rows else EMPTY_BUCKET, ""]
+    intro = [review_intro(rows, trust), ""] if title == REVIEW_TITLE and rows else []
+    return [title, "", *intro, render_grading_table(rows, trust) if rows else EMPTY_BUCKET, ""]
 
 
 def build_grading_markdown(payload: dict, group: int | None = None) -> str:
-    """Entrega do modo grading: cabeçalho (rota, custo, teto, funil), dois baldes na
-    ordem do ranking e o rodapé com as hipóteses da conta. Sem recomendação de compra."""
+    """Entrega do modo grading: cabeçalho (rota, custo, teto, funil), dois baldes
+    (só o OK em ranking) e o rodapé com as hipóteses da conta. Sem recomendação de compra."""
     ok, review, n_low = split_grading_buckets(payload)
     trust = _trust(payload)
     scope = payload.get("scope") or "?"
@@ -235,7 +222,7 @@ def build_grading_markdown(payload: dict, group: int | None = None) -> str:
         "# COMC → graduar: cartas soltas NM candidatas a grading — entrega do scan",
         "",
         f"- Snapshot: {payload.get('generated_utc', '?')} (UTC) · {grupo}",
-        f"- OK: {len(ok)} · REVISAR: {len(review)} (sendo {n_low} do balde low-confidence)",
+        f"- OK: {len(ok)} · A conferir, fora do cálculo: {len(review)} (sendo {n_low} do balde low-confidence)",
         f"- Rota: {plan.top.label} (2ª nota: {plan.second.label}) · custo de graduar: "
         f"US${cost} por carta · teto COMC: US${cap if cap else 'sem teto'} · piso: "
         f"US${floor if floor else 'sem piso'} · condição: NM · idiomas: "
@@ -248,7 +235,7 @@ def build_grading_markdown(payload: dict, group: int | None = None) -> str:
     header.extend(w for w in (_missing_pages_warning(payload), _top_n_warning(payload)) if w)
     header.append("")
     body = (_grading_section(GRADING_OK_TITLE, ok, trust)
-            + _grading_section(GRADING_REVIEW_TITLE, review, trust)
+            + _grading_section(REVIEW_TITLE, review, trust)
             + _unpriced_section(payload, trust))
     coverage = payload.get("coverage") or {}
     for cov_scope, info in coverage.items():
@@ -299,8 +286,8 @@ def build_markdown(payload: dict, group: int | None = None,
         "# COMC → referência (TCGplayer raw · PriceCharting slabs/LP) — entrega do scan",
         "",
         f"- Snapshot: {payload.get('generated_utc', '?')} (UTC) · {grupo}",
-        f"- OK: {len(ok)} · MATCH_REVIEW: {len(review)} (sendo {n_low} do balde low-confidence)"
-        + (" — todas as faixas; contagem por limiar abaixo" if sensitivity else ""),
+        f"- OK: {len(ok)} · A conferir, fora do cálculo: {len(review)} (sendo {n_low} do balde low-confidence)"
+        + (" — todas as faixas; contagem por limiar abaixo, só das OK" if sensitivity else ""),
         f"- Desconto mínimo: {min_discount}% · piso US$"
         f"{payload.get('min_comc_price', '?')} · condições: {', '.join(c.upper() for c in conditions)}; "
         f"EX-NM sem preço presumido; LP só com referência LP · idiomas: {', '.join(languages)} · "
@@ -331,13 +318,13 @@ def build_markdown(payload: dict, group: int | None = None,
                           "ficam vazias por construção (re-rode o scan com --min-discount "
                           f"{min(sensitivity)} para enxergá-las).")
         header.append("")
-        header.extend(sensitivity_counts(ok, review, sensitivity))
+        header.extend(sensitivity_counts(ok, sensitivity))
         header.append("")
-        body = sensitivity_sections(ok, review, sensitivity, trust, extreme)
+        body = sensitivity_sections(ok, sensitivity, trust, extreme)
     else:
         header.append("")
-        body = (_section(CLEAN_TITLE, ok, trust, extreme)
-                + _section(REVIEW_TITLE, review, trust, extreme))
+        body = _section(CLEAN_TITLE, ok, trust, extreme)
+    body += _section(REVIEW_TITLE, review, trust, extreme)
     body += _unpriced_section(payload, trust, extreme)
     coverage = payload.get("coverage") or {}
     for scope, info in coverage.items():
@@ -347,7 +334,7 @@ def build_markdown(payload: dict, group: int | None = None,
     footer = [
         "_OK valida a correspondência e a referência de preço; aquisição continua pendente de fotos, condição física, vendedor e custos. População não é verificada automaticamente. Valores são brutos._",
         "",
-        f"_MATCH_REVIEW = confiança de match < {trust:.2f}, preço de referência "
+        f"_MATCH_REVIEW (a conferir, fora do cálculo) = confiança de match < {trust:.2f}, preço de referência "
         "mid/low (fallback do TCGplayer, não é venda real), `vendas<3` (mediana com só "
         "1–2 vendas comparáveis) ou `coluna÷vendas` (coluna informativa do PriceCharting "
         ">30% longe da mediana de vendas), `TCG÷vendas-raw` (raw NM: TCGplayer market >40% "

@@ -55,7 +55,7 @@ COMC (set-path browse, 2 passadas por set: cartas soltas + slabs)
                          raw LP       = mediana de ≥3 vendas "LP" da mesma carta (PriceCharting)
                          slab         = mediana de vendas da MESMA certificadora+nota+variante
  → desconto = (ref − COMC)/ref ≥ MIN_DISCOUNT_PERCENT (20)
- → status OK / MATCH_REVIEW → ranking (ROI bruto → desconto → spread → popularidade)
+ → status OK / MATCH_REVIEW (a conferir) → ranking só das OK (ROI bruto → desconto → spread → popularidade)
  → results/comc_deals_<escopo>_latest.json → comc_summary.py (tabela modelo MYP)
 ```
 
@@ -131,7 +131,7 @@ COMC (só a passada de cartas soltas, condição NM exata)
   e nota máxima que não paga o custo (`grading_top_below_cost`). O resto entra na
   tabela.
 - **Status**: `OK` = carta identificada (confiança ≥ 0.90), valor cru `market`, nota
-  máxima com ≥3 vendas, censo utilizável e valor esperado ≥ 0. `MATCH_REVIEW` com
+  máxima com ≥3 vendas, censo utilizável e valor esperado ≥ 0. `MATCH_REVIEW` (a conferir: sem pontos, retorno, empate nem ranking) com
   motivo: `confiança<x`, `cru:mid|low`, `cru:market÷médio(m)`, `vendas<3(n=…)`, `censo: <motivo>`,
   `censo-CGC-aproximado`, `VE<0`, `retorno-extremo(≥300%)`. Notas que não mudam o
   status: `baixa-liquidez(365d)`, `2ª-nota-sem-ref`.
@@ -168,8 +168,12 @@ Vendas/mês | Cópias COMC | Pokémon | Carta | Set | Tipo | Ref | Conf | Status
    python comc_summary.py results/comc_deals_grupo<N>_latest.json -o results/comc-grupo<N>-<data>.md --group <N>
    ```
    Cole o `.md` **VERBATIM**. Ele traz cabeçalho (contagens, limiares, slabs aceitos,
-   **funil** do scan) e DUAS seções — 🟢 **OK** e ⚠️ **MATCH_REVIEW** (validar
-   manualmente) — ambas na ordem do ranking. A formatação de linha tem UMA fonte:
+   **funil** do scan) e DUAS seções — 🟢 **OK**, na ordem do ranking, e ⚠️ **A conferir**
+   (`MATCH_REVIEW`), na ordem da coleta. Regra do Matheus (24/12/2026): "Na dúvida, excluir a
+   oferta do cálculo de arbitragem" — a linha a conferir sai sem margem, ROI nem spread, não
+   ocupa vaga do Top N nem entra em contagem por limiar; a conta por motivo abre a lista. No
+   JSON ela fica em `review` (`deals` e `count` são só as OK); no CSV, depois das OK, com o
+   status e sem margem. O status nasce em `pipeline.Scanner._settle`; as saídas só o leem. A formatação de linha tem UMA fonte:
    `comc_scanner/reporter.py` (`render_rows_table`/`render_row_line`/`classify_row`).
 3. **Mostre TODAS as linhas.**
 4. Colunas: `# | Margem venda % | ROI aquisição % | COMC$ | Ref$ | Spread$ | Pokémon | Carta | Set | Idioma | Tipo | Ref | Conf | Status | Links`
