@@ -125,10 +125,13 @@ python comc_summary.py results/comc_deals_grupo<N>_latest.json -o results/comc-g
    renomear/reordenar colunas ou dropar o link `[referência]`. Toda linha tem os
    DOIS links: `[oferta]` (COMC) · `[referência]` (TCGplayer para raw; PriceCharting
    para slab), lidos do JSON — nunca inventados.
-2. TODOS os baldes aparecem: 🟢 OK e ⚠️ MATCH_REVIEW (confiança <0.90, preço
+2. TODOS os baldes aparecem: 🟢 OK, 🟡 Só abaixo da régua (`ABAIXO_DA_REGUA`: carta e preços certos, margem à vista,
+   fora do ranking e dos totais; ex.: `liquidez-não-verificada`) e ⚠️ A conferir (`MATCH_REVIEW`: confiança <0.90, preço
    mid/low, `vendas<3` = só 1–2 vendas comparáveis, `coluna÷vendas`,
-   `TCG÷vendas-raw`, `market÷médio`, `market÷menor-anúncio` ou `desconto-extremo`) — nenhuma
-   linha escondida; `sem-checagem-de-vendas` e `TCGplayer-a-partir-de` são notas; `baixa-liquidez(365d)` é nota, não muda status. Ordem = ranking
+   `TCG÷vendas-raw`, `market÷médio`, `market÷menor-anúncio`, `desconto-extremo`, versão ou
+   acabamento sem preço próprio confirmado, ou `Reverse mais cara: conferir à mão`) — nenhuma
+   linha escondida. As "a conferir" saem **fora do cálculo**: sem margem, ROI, spread, ranking, Top N
+   nem contagem por limiar, com a conta por motivo no topo; nunca calcule a margem delas à mão. `TCGplayer-a-partir-de` é nota; `baixa-liquidez(365d)` é nota, não muda status. Ordem das OK = ranking
    (ROI bruto → desconto % → spread US$ → popularidade do Pokémon). Nunca "lucro".
    **Diagnóstico** (pedido do operador): `scan --group all --min-price 5 --min-discount 10`
    e depois `comc_summary.py … --sensitivity 10,15,20`: faixas 10–14,99% e 15–19,99%

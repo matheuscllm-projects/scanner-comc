@@ -47,7 +47,7 @@ def test_complete_delivery_keeps_more_than_200_rows_and_reviews(tmp_path):
     rows = [dict(card_number=f'Card {n}', comc_price=50, tcg_reference=100,
                  margin_pct=50, roi_pct=100, spread_abs=50, confidence=1,
                  listing_type='Raw NM', condition='NM', price_field='market') for n in range(251)]
-    deals = [SimpleNamespace(as_row=lambda row=row:row) for row in rows]
+    deals = [SimpleNamespace(status='OK',listing=SimpleNamespace(offer_id=row['card_number']),as_row=lambda row=row:row) for row in rows]
     reporter = Reporter(Settings(results_dir=tmp_path))
     reporter.add_unpriced(ComcListing('Unknown',50,'https://www.comc.com/unknown'), 'sem match')
     reporter.flush(deals,'test')
@@ -76,5 +76,5 @@ def test_coverage_and_acquisition_limitations_are_visible():
 
 def test_legacy_exnm_price_cannot_be_classified_ok():
     status,reasons=classify_row(dict(condition='EX-NM',listing_type='Raw EX-NM',
-                                    ref_source='tcgplayer',price_field='market',confidence=1))
+                                    ref_source='tcgplayer',price_field='market',confidence=1,version_doubts=''))
     assert status=='MATCH_REVIEW' and 'EX-NM≠NM' in reasons

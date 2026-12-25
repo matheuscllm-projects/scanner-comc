@@ -313,7 +313,7 @@ def test_without_the_flag_nothing_changes(tmp_path):
     s = load_settings(env_file=Path("/nonexistent.env"))
     s.results_dir = tmp_path
     sc = pl.Scanner(s)
-    assert sc.saved_pages is None and "pages" not in sc._pc_source(_listing("Mew", "1", 1.0))
+    assert sc.saved_pages is None and "pages" not in sc._pc_source(pl.SimpleNamespace(listing=_listing("Mew", "1", 1.0), finishes=()))
 
 
 def test_delivery_says_prices_were_missing():
@@ -323,3 +323,14 @@ def test_delivery_says_prices_were_missing():
     assert "FALTARAM PREÇOS: 2" in comc_summary.build_grading_markdown(
         {"deals": [], "grading_mode": True, "funnel": {"seen": 9, "grading_page_not_saved": 2}})
     assert "FALTARAM" not in comc_summary.build_markdown({"deals": [], "funnel": {"seen": 9}})
+
+
+def test_warns_when_the_saved_pages_folder_could_go_into_git(monkeypatch, tmp_path, capsys):
+    """A página salva pode mostrar o nome da conta logada; no repositório, só data/ fica fora do git."""
+    from comc_scanner import saved_pages
+    monkeypatch.setattr(saved_pages, "REPO_ROOT", tmp_path)
+    for folder, warns in ((tmp_path / "paginas", True), (tmp_path, True), (tmp_path / "data" / "pc", False),
+                          (tmp_path.parent, False)):
+        assert bool(saved_pages.git_warning(folder)) is warns, folder
+    _run(monkeypatch, tmp_path, tmp_path / "paginas", lambda self, era, label, best=None: None)
+    assert "fora do git" in capsys.readouterr().out

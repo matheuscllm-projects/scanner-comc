@@ -70,7 +70,7 @@ def test_raw_plausibility_none_without_page(monkeypatch, tmp_path):
 # --- classify_row -------------------------------------------------------------------
 
 def test_classify_flags_tcg_vs_raw_sales_divergence_only_for_tcgplayer_source():
-    base = {"confidence": 0.95, "price_field": "market", "ref_source": "tcgplayer",
+    base = {"version_doubts": "", "confidence": 0.95, "price_field": "market", "ref_source": "tcgplayer",
             "tcg_reference": 868.56}
     assert classify_row({**base, "raw_sales_median": 329.0}) == ("MATCH_REVIEW", ["TCG÷vendas-raw(329.00)"])
     assert classify_row({**base, "raw_sales_median": 600.0}) == ("OK", [])   # 31% < 40%
@@ -83,7 +83,7 @@ def test_classify_flags_tcg_vs_raw_sales_divergence_only_for_tcgplayer_source():
 
 
 def test_classify_flags_extreme_discount_but_never_drops():
-    row = {"confidence": 0.95, "price_field": "market", "margin_pct": 75.0}
+    row = {"version_doubts": "", "confidence": 0.95, "price_field": "market", "margin_pct": 75.0}
     assert classify_row(row) == ("MATCH_REVIEW", [f"desconto-extremo(≥{EXTREME_DISCOUNT_PERCENT}%)"])
     assert classify_row({**row, "margin_pct": 59.99}) == ("OK", [])
     assert classify_row(row, extreme_pct=80) == ("OK", [])
@@ -92,7 +92,7 @@ def test_classify_flags_extreme_discount_but_never_drops():
 
 
 def test_reasons_compose_and_render_in_status_cell():
-    row = {"confidence": 0.85, "price_field": "mid", "ref_source": "tcgplayer",
+    row = {"version_doubts": "", "confidence": 0.85, "price_field": "mid", "ref_source": "tcgplayer",
            "tcg_reference": 100.0, "raw_sales_median": 40.0, "margin_pct": 70.0,
            "comc_price": 30.0, "card_number": "Charizard 4/102", "set": "Base Set"}
     status, reasons = classify_row(row)
@@ -147,7 +147,7 @@ def test_pipeline_plausibility_agreement_keeps_ok_and_missing_is_counted(monkeyp
     monkeypatch.setattr(pl, "raw_plausibility", lambda *a, **k: None)
     sc2 = pl.Scanner(_settings())
     d = sc2.process_listing(_raw(75.0), _index(), CTX, pl.KIND_RAW)
-    assert d.status == "OK" and d.raw_sales_median is None
+    assert d.status == "ABAIXO_DA_REGUA" and d.raw_sales_median is None and d.margin == 0.25     # liquidez não verificada
     assert sc2.stats["raw_plausibility_missing"] == 1
 
 
@@ -158,7 +158,7 @@ def test_pipeline_plausibility_error_is_counted_and_never_blocks(monkeypatch):
     monkeypatch.setattr(pl, "raw_plausibility", boom)
     sc = pl.Scanner(_settings())
     d = sc.process_listing(_raw(75.0), _index(), CTX, pl.KIND_RAW)
-    assert d is not None and d.status == "OK"
+    assert d is not None and d.status == "ABAIXO_DA_REGUA"
     assert sc.stats["raw_plausibility_error"] == 1 and sc._pc_down is False
 
 
@@ -179,7 +179,7 @@ def test_pipeline_extreme_discount_goes_to_review_not_dropped():
     assert d is not None and d.status == "MATCH_REVIEW"
     assert "desconto-extremo(≥60%)" in d.review_reasons and sc.stats["review"] == 1
     sc2 = pl.Scanner(_settings(extreme_discount_percent=0))
-    assert sc2.process_listing(_raw(30.0), _index(), CTX, pl.KIND_RAW).status == "OK"
+    assert sc2.process_listing(_raw(30.0), _index(), CTX, pl.KIND_RAW).status != "MATCH_REVIEW"
 
 
 # --- entrega ------------------------------------------------------------------------
@@ -197,19 +197,19 @@ def _row(**over):
     r = {"margin_pct": 62.1, "roi_pct": 164.0, "comc_price": 329.0, "tcg_reference": 868.56,
          "spread_abs": 539.56, "pokemon": "Charizard", "card_number": "Charizard 004/102",
          "set": "Base Set", "listing_type": "Raw NM", "price_field": "market",
-         "ref_source": "tcgplayer", "confidence": 0.95, "raw_sales_median": 329.0,
+         "ref_source": "tcgplayer", "version_doubts": "", "confidence": 0.95, "raw_sales_median": 329.0,
          "comc_url": "https://www.comc.com/x", "tcg_url": "https://www.tcgplayer.com/product/1"}
     r.update(over)
     return r
 
 
 def test_summary_uses_run_extreme_threshold_and_flags_raw_divergence():
-    ok, review, _ = split_buckets(_payload([_row()]))
+    ok, _, review, _ = split_buckets(_payload([_row()]))
     assert not ok and len(review) == 1
     md = build_markdown(_payload([_row()]), group=3)
     assert "TCG÷vendas-raw(329.00)" in md and "desconto-extremo(≥60%)" in md
     assert "868.56" in md  # preço de referência intacto
-    ok2, review2, _ = split_buckets(_payload([_row(raw_sales_median=800.0)], extreme_discount_percent=0))
+    ok2, _, review2, _ = split_buckets(_payload([_row(raw_sales_median=800.0)], extreme_discount_percent=0))
     assert len(ok2) == 1 and not review2  # run com teto desligado + sem divergência → OK
-    ok3, _, _ = split_buckets(_payload([_row(raw_sales_median=800.0, margin_pct=62.1)]))
+    ok3, _, _, _ = split_buckets(_payload([_row(raw_sales_median=800.0, margin_pct=62.1)]))
     assert not ok3  # JSON do run com teto 60 → revisão

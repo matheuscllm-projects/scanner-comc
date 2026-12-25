@@ -226,7 +226,7 @@ def test_plan_and_cost_helpers():
 
 def _row(case=None, **over):
     case = case or gm.build_case(PSA, _snap(), 3.88, 3.0, 59.0, pokemon_rank=8, copies=16)
-    row = {"confidence": 0.95, "price_field": "market", "pokemon": "Charmander",
+    row = {"version_doubts": "", "confidence": 0.95, "price_field": "market", "pokemon": "Charmander",
            "pokemon_rank": 8, "card_number": "Charmander 9/108", "set": "XY - Evolutions",
            "listing_type": "Raw NM", "sub_type": "Reverse Holofoil", "comc_price": 3.88,
            "comc_url": "https://www.comc.com/Cards/Pokemon/x/1",
@@ -240,12 +240,11 @@ def test_clean_row_is_ok():
 
 
 @pytest.mark.parametrize("over, reason", [
-    ({"confidence": 0.85}, "confiança<0.90"),
+    ({"version_doubts": "", "confidence": 0.85}, "confiança<0.90"),
     ({"price_field": "mid"}, "cru:mid"),
     ({"grading_top_n_sales": 2}, "vendas<3(n=2)"),
     ({"grading_pop_issue": "censo n/d"}, "censo: censo n/d"),
     ({"grading_census_note": "censo-CGC-aproximado"}, "censo-CGC-aproximado"),
-    ({"grading_ev": -4.2}, "VE<0"),
     ({"grading_ev_roi_pct": 300.0}, "retorno-extremo(≥300%)"),
 ])
 def test_review_reasons(over, reason):
@@ -301,7 +300,7 @@ def index():
                                   {"name": "Rarity", "value": "Common"}]}]
     prices = [{"productId": 1, "subTypeName": "Reverse Holofoil", "marketPrice": 3.0,
                "midPrice": None, "lowPrice": None, "highPrice": None, "directLowPrice": None},
-              {"productId": 1, "subTypeName": "Normal", "marketPrice": 1.2,
+              {"productId": 1, "subTypeName": "Normal", "marketPrice": 3.0,
                "midPrice": None, "lowPrice": None, "highPrice": None, "directLowPrice": None}]
     idx.add_group(99, SV_SET, "EVO", products, prices)
     return idx
@@ -317,7 +316,7 @@ def _listing(price=3.88, cond="NM", qty=16):
 def test_pipeline_grading_candidate_without_price_floor(monkeypatch, index):
     seen = {}
 
-    def fake_snapshot(name, number, set_label, grades, cache_dir=None, variants=frozenset()):
+    def fake_snapshot(name, number, set_label, grades, cache_dir=None, variants=frozenset(), plain=False):
         seen.update(name=name, grades=[g.key for g in grades], variants=variants)
         return _snap()
 
@@ -431,17 +430,50 @@ def _payload(rows, **over):
 
 def test_summary_grading_delivery_has_two_buckets_and_the_assumptions():
     rows = [_row(card_number="Charmander 9/108"),
-            _row(card_number="Machoke 58/108", grading_ev=-3.0, grading_ev_roi_pct=-4.8)]
+            _row(card_number="Machoke 58/108", grading_ev=-3.0, grading_ev_roi_pct=-4.8, grading_top_n_sales=1)]
     md = comc_summary.build_markdown(_payload(rows), group=9)
-    ok_part, review_part = md.split(comc_summary.GRADING_REVIEW_TITLE)
+    ok_part, review_part = md.split(comc_summary.REVIEW_TITLE)
     assert comc_summary.GRADING_OK_TITLE in ok_part
     assert "Charmander 9/108" in ok_part and "Machoke 58/108" in review_part
-    assert "VE<0" in review_part
+    machoke = [c.strip() for c in next(ln for ln in review_part.splitlines() if "Machoke" in ln).split("|")]
+    assert machoke[2] == machoke[3] == "—" and "> Por motivo (o primeiro de cada linha): vendas<3: 1" in review_part
     assert "Rota: PSA 10 (2ª nota: PSA 9) · custo de graduar: US$59.0" in md
     assert "teto COMC: US$100.0 · piso: US$sem piso" in md
     assert "Grading: nem a nota máxima paga o custo total (COMC + graduar): 120" in md
     assert "não é recomendação de compra" in md and "HISTÓRICA" in md
     assert "Desconto mínimo" not in md          # cabeçalho da arbitragem não vaza
+
+
+@pytest.mark.parametrize("top_n", [0, 1])
+def test_below_the_rule_keeps_the_numbers_but_leaves_the_ranking(tmp_path, top_n):
+    """VE<0 sozinho não é dúvida: a linha mostra a conta, fora do ranking, do Top N e da contagem. Com dúvida junto, sai da conta."""
+    from types import SimpleNamespace
+
+    from comc_scanner.models import without_calc
+    from comc_scanner.reporter import Reporter
+    rows = [_row(card_number="Rule 1/1", grading_ev=-3.0, grading_ev_roi_pct=-4.8, grading_score=99),
+            _row(card_number="Doubt 2/2", grading_ev=-3.0, grading_ev_roi_pct=-4.8, grading_score=98, grading_top_n_sales=1),
+            _row(card_number="Low 3/3", grading_score=10), _row(card_number="High 4/4", grading_score=50)]
+    deals = []
+    for row in rows:
+        status, reasons = gm.classify_grading_row(row)
+        row = {**row, "status": status, "review_reasons": " · ".join(reasons)}
+        deals.append(SimpleNamespace(status=status, listing=SimpleNamespace(offer_id=row["card_number"]), as_row=lambda r=without_calc(row) if status == "MATCH_REVIEW" else row: r))
+    assert [d.status for d in deals] == ["ABAIXO_DA_REGUA", "MATCH_REVIEW", "OK", "OK"]
+    printed = Reporter(_settings(results_dir=tmp_path, top_n=top_n)).flush(deals, "g")
+    saved = json.loads((tmp_path / "comc_deals_g_latest.json").read_text(encoding="utf-8"))
+    names = lambda key: [r["card_number"] for r in saved[key]]  # noqa: E731
+    assert names("deals") == ["High 4/4", "Low 3/3"][:top_n or None] and saved["count"] == len(names("deals"))
+    assert names("below_rule") == ["Rule 1/1"] and names("review") == ["Doubt 2/2"]
+    assert saved["below_rule"][0]["grading_ev_roi_pct"] == -4.8 and saved["below_rule"][0]["rank"] is None
+    assert saved["review"][0]["grading_ev_roi_pct"] is None
+    delivery = comc_summary.build_markdown({**_payload([]), **saved, "mode": "grading"})
+    assert f"OK: {len(names('deals'))} · Só abaixo da régua: 1 · A conferir, fora do cálculo: 1" in delivery
+    for text in (printed, delivery):
+        ranking, rest = text.split("Só abaixo da régua (")
+        below, review = rest.split("A conferir (fora do cálculo")
+        assert "High 4/4" in ranking and "Rule 1/1" not in ranking and "Doubt 2/2" not in ranking
+        assert "| 99 | -4.8 |" in below and "VE<0" in below and "| — | — |" in review and "Doubt 2/2" in review
 
 
 def test_grading_table_shows_nd_never_a_made_up_zero():
@@ -450,7 +482,7 @@ def test_grading_table_shows_nd_never_a_made_up_zero():
     cells = [c.strip() for c in line.strip("|").split("|")]
     header = [c.strip() for c in render_grading_table([]).splitlines()[0].strip("|").split("|")]
     by = dict(zip(header, cells))
-    assert by["Retorno esperado%"] == "n/d" and by["Taxa nota máx%"] == "n/d"
+    assert by["Retorno esperado%"] == "—" and by["Taxa nota máx%"] == "n/d"       # a conferir: sem retorno
     assert by["Pop nota máx/total"] == "n/d" and by["2ª nota$"] == "n/d (PSA 9)"
     assert by["Nota máx$"] == "600.00 (PSA 10)" and by["Custo$"] == "62.88"
     assert by["Tipo"] == "Raw NM · Reverse Holofoil"

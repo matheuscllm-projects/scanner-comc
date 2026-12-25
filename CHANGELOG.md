@@ -1,5 +1,95 @@
 # Changelog
 
+## Sem versão — 2026-12-24 — "a conferir" fora do cálculo de arbitragem
+
+- Regra do Matheus: "Na dúvida, excluir a oferta do cálculo de arbitragem." Toda linha `MATCH_REVIEW` sai **sem margem, ROI nem
+  spread** (no modo grading, sem pontos, retorno, empate nem valor esperado) e fica fora do ranking, do Top N, dos totais e do
+  `--sensitivity`. Ela aparece só em "A conferir", na ordem da coleta, com os dois preços, os dois links e o motivo.
+- O topo da lista conta as linhas por motivo; com mais de um, a linha conta só no primeiro.
+- **Régua não é dúvida:** no modo grading, a linha cujo único motivo é `VE<0` sai como `ABAIXO_DA_REGUA`, com a conta à vista, numa
+  lista própria, fora do ranking, do Top N e dos totais. Com qualquer dúvida junto, vai para "A conferir".
+- **JSON:** as linhas a conferir saíram de `deals` para `review` (e as abaixo da régua para `below_rule`); `count` conta só as OK. **CSV:** vêm depois das OK, com o status e
+  sem margem. JSON antigo é lido do mesmo jeito.
+- **Versão sem preço próprio:** "Mirror" (sempre), "Promo", "Non-Holo", "Holo", "Unlimited" e outro termo que a referência não
+  confirma mandam a oferta para conferir, em carta solta, LP e slab, em qualquer campo.
+- **Mais de um acabamento possível:** "Holo"/"Foil" em carta com Holofoil e Reverse, e oferta sem rótulo em carta com Normal e
+  Holofoil ou Normal e Unlimited, vão a conferir mesmo com o menor preço.
+- **Versão mais cara** que a mais barata da mesma carta vai a conferir. A Reverse tem motivo próprio: "Reverse mais cara: conferir à mão".
+- **Liquidez não verificada:** carta solta sem comparação com pelo menos 3 vendas reais sai como `ABAIXO_DA_REGUA`, com a margem à
+  vista, fora do ranking e dos totais. Antes era só nota.
+- **Duas leituras da mesma oferta:** a leitura com dúvida vence a limpa, e a oferta aparece uma vez só.
+- **Uma porta só:** `classify_row` decide limpa ou a conferir em carta solta, LP, slab, graduação e JSON relido.
+- **Arquivo antigo:** linha de JSON gravado antes desta regra (sem o campo `version_doubts`) sai a conferir, com o motivo
+  "gravada antes da regra: refazer o scan".
+- **TCGdex:** acabamento listado sem preço no dia conta como possível.
+- **Vendas** Confetti, Galaxy Holo, Gold Border, Altered, Off Center, Holo Bleed, Build A Bear, McDonald's e GameStop saem da mediana.
+
+## Sem versão — 2026-12-24 — um leitor só para a versão da carta
+
+- **Descrição da oferta:** "Snowflake", "Red Cheeks", "Cracked Ice" ou outra palavra a mais escrita só na descrição manda a oferta
+  para conferir. Set, número, ano e raridade não contam.
+- **Venda de outra impressão** (Stamped, Pokemon League, Prize Pack, Snowflake, Toys R Us, 4th Print…) sai da mediana quando o
+  produto não diz o mesmo. A lista é `_PRINT_RE`, em `pricecharting_client.py`; impressão nova: acrescentar lá.
+- **Erro de impressão e desenho:** venda "Miscut", "Misprint", "Crimped", "Double Print" ou "Sketch" sai da mediana. "Cracked-Ice",
+  "Snow Flake" e "PrizePack" são lidos como as grafias comuns, e "Autograph" como "Autographed".
+- **"Yellow Cheeks"** é o Pikachu comum do Base Set: a venda volta à mediana. Na oferta, continua indo para conferir.
+- **Acento:** "Pokémon Center Lady" e "Pokemon Center Lady" são o mesmo nome.
+- **"Masterball" e "Master Ball"** escolhem o mesmo produto.
+- **Trainer com nome de bola:** "Super Rare" e "1st Edition" na frente não são outra carta. "Red Master Ball", "N Master Ball" e
+  "May Master Ball" são, quando o nome abre o título da venda, também depois do ano ("2024 Pokemon Red Master Ball").
+
+## Sem versão — 2026-12-24 — versão da carta conferida também em LP e slab
+
+- **Versão só no set da oferta** ("… - Base - Stamped", "- Pokemon League", "- Prize Pack") vai para conferir em NM, LP e slab.
+- **Versão só no nome do produto** ("(Red Cheeks)", "(Prize Pack)", "(Stamped)") também. Arte, raridade, número da carta e
+  letra não contam.
+- **LP e slab:** se a oferta e o produto dizem "(Stamped)", mas o preço veio da página da carta comum, a linha vai para conferir.
+- **Trainer com nome de bola:** a venda só sai da mediana quando cita outra carta. "GEM MT", "Low Pop" e "Free Shipping"
+  não a descartam mais. Os nomes de Pokémon ficam em `comc_scanner/pokemon_names.py`; geração nova: acrescentar lá.
+
+## Sem versão — 2026-12-24 — todo campo da oferta entra na comparação
+
+- **Etiqueta do slab, título e set** agora são lidos junto com a descrição: "Eevee [PSA 10 Stamped]" e "Snowflake Eevee" vão para
+  conferir; "… - Base - Stamped" casa com o produto "(Stamped)" e não perde mais a confiança.
+- **Raridade não é versão:** "Illustration Rare", "Ultra Rare", "Uncommon" e "Trainer Gallery" não mandam para conferir. O carimbo ao
+  lado delas continua valendo.
+- **Venda da Trainer com nome de bola:** "Master Ball (Eevee)", "[Pikachu]" e "Iono Master Ball" ficam fora da mediana. Treinador
+  novo: acrescentar em `comc_scanner/pokemon_names.py`.
+- **`--group all`:** a oferta já avaliada no grupo do próprio set não aparece mais como "sem preço". O contador de carta de outro set só
+  soma o que foi para conferir.
+- As capturas de teste da COMC tiveram as chaves públicas do site trocadas por texto falso; o histórico antigo do git ainda as tem.
+
+## Sem versão — 2026-12-24 — planilha e pasta das páginas salvas
+
+- **Texto do vendedor no CSV:** o que começa com "=", "+", "-" ou "@" ganha um apóstrofo e não vira fórmula no Excel.
+- **`--paginas-salvas`:** avisa quando a pasta está dentro do repositório e fora de `data/`, porque a página salva pode
+  mostrar o nome da conta e ir junto num commit. Só avisa; não para.
+
+## 0.7.1 — 2026-12-23 — padrão de bola e set irmão não usam mais o preço de outra carta
+
+- "Eevee (Master Ball Pattern)", "(Poke Ball Pattern)", "Master Ball Foil" e as outras bolas agora
+  são reconhecidas como versão própria. Antes o slab e a LP dessas cartas usavam a página de preço
+  da carta comum; agora saem em "conferir", sem preço.
+- Venda de cópia com bola não entra mais na conta da carta comum. A carta Trainer que se chama
+  "Master Ball" ou "Poke Ball" continua com a página dela.
+- Carta de um set que não foi carregado no run (Base Set 2 na vitrine de outro set) não recebe mais
+  o preço de um set parecido, nem some: aparece em "conferir".
+- Padrão especial (bola, Energy Symbol, Team Rocket) só na oferta ou só no produto do TCGplayer
+  deixa a oferta em "conferir", sem preço, para carta solta e slab. Antes a carta comum podia sair
+  com o preço do padrão, e o padrão sumia por "margem baixa" contra o preço da comum.
+- A bola escrita sem a palavra "pattern" ("Eevee Master Ball") também conta como padrão.
+- Carta Trainer com nome de bola: a "Nest Ball" não aceita mais venda "Nest Ball Poke Ball", e a
+  "Master Ball" reverse voltou a usar as vendas da própria página.
+- O resumo do modo grading mostra as ofertas em "conferir", inclusive a do padrão especial.
+- O nome da bola só é ignorado quando a carta inteira é a Trainer ("Nest Ball", "Rocket's Master
+  Ball"). A "Eevee" comum não recebe mais o preço de um produto "Eevee Master Ball".
+- Bola fora da lista conta pelo nome dela, e padrão sem nome conhecido nunca é igual a outro: os
+  dois casos vão para "conferir" quando não há certeza.
+- Um padrão reconhecido não esconde mais o resto da versão: "(Master Ball Pattern) (Pokemon League)"
+  pede revisão se o produto não tem "Pokemon League". "(Staff)" só no produto também pede revisão.
+- Modo grading: carta com padrão, sem página, sem venda comparável ou com a fonte fora do ar aparece
+  em "conferir". Antes sumia. A conta que não paga o custo continua fora.
+
 ## 0.7.0 — 2026-12-22 — slabs avaliados de novo, com páginas salvas à mão
 
 - `scan --paginas-salvas PASTA`: preços do PriceCharting lidos das páginas que o operador abriu e

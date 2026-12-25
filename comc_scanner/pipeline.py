@@ -32,15 +32,15 @@ from .comc_scraper import ComcAccessError, ComcBlockedError, ComcScraper, _deslu
 from .config import Settings
 from .groups import is_scannable
 from .grading import Grade
-from .grading_mode import build_case, classify_grading_row, effective_cost, plan_for
+from .grading_mode import build_case, effective_cost, plan_for
 from .iconic import match_iconic
 from .languages import detect_language, language_label
 from .margin import gross_margin
-from .matcher import match
-from .models import Deal
+from .matcher import match, pattern_issue, plain_card, sales_finish_doubt, sales_page_issue
+from .models import STATUS_BELOW_RULE, STATUS_OK, STATUS_REVIEW, Deal
 from .normalize import normalize_set, set_aliases
-from .pricecharting_client import (PcError, PcPageNotSaved, graded_reference, grading_snapshot, page_words, product_page_url,
-                                   raw_condition_reference, raw_plausibility,
+from .pricecharting_client import (PcError, PcPageNotSaved, graded_reference, grading_snapshot, has_pattern, page_words,
+                                   product_page_url, raw_condition_reference, raw_plausibility,
                                    variant_tokens)
 from .ranking import sort_key
 from .reporter import Reporter, classify_row
@@ -72,39 +72,43 @@ class BestDeals:
         self.top_n = top_n
         self.best: dict[tuple, Deal] = {}
         self.low: dict[tuple, Deal] = {}
+        self.unlisted: dict[tuple, Deal] = {}      # em dúvida e abaixo do corte: só entra se a oferta também saiu limpa
 
     @staticmethod
     def _key(deal: Deal) -> tuple:
-        """Chave única: produto TCG + tipo (raw/nota) + listagem COMC (spec §12)."""
-        ident = deal.listing.item_id or deal.listing.url or \
-            f"{deal.listing.raw_name}:{round(deal.listing.price, 2)}"
-        return (deal.product.product_id, deal.listing_type, ident)
+        """Chave única: a OFERTA da COMC (spec §12), mesmo que a segunda leitura case com outra carta."""
+        ident = deal.listing.offer_id
+        return (ident,) if ident else (
+            deal.product.product_id, deal.listing_type, f"{deal.listing.raw_name}:{round(deal.listing.price, 2)}")
 
     def add(self, deal: Deal, gate: float, threshold: float) -> bool:
         """True = listagem NOVA; False = duplicata (mesma listagem vista de novo, ex.
         paginação com empate de preço) — o chamador conta em `dedup_dropped` para o
-        funil bater com a tabela."""
-        if deal.margin < threshold:
-            return False
-        bucket = self.best if deal.match_confidence >= gate else self.low
-        key = self._key(deal)
-        cur = bucket.get(key)
-        if cur is None:
-            bucket[key] = deal
-            return True
-        if deal.margin > cur.margin:
-            bucket[key] = deal
-        return False
+        funil bater com a tabela. Das duas leituras fica a que tem dúvida; entre iguais, a de maior margem."""
+        def rank(d: Deal) -> tuple[bool, bool, float]:
+            return d.match_confidence < gate, d.status == STATUS_REVIEW, d.margin
 
-    @staticmethod
-    def _ranked(deals: list[Deal]) -> list[Deal]:
-        return sorted(deals, key=lambda d: sort_key(d.as_row()))
+        key = self._key(deal)
+        listed = self.best.get(key) or self.low.get(key)
+        if listed is None and (deal.below_cut or deal.margin < threshold):
+            if deal.status == STATUS_REVIEW:
+                self.unlisted[key] = deal
+            return False
+        cur = listed or self.unlisted.get(key)
+        winner = deal if cur is None or rank(deal) > rank(cur) else cur
+        if winner is not listed:
+            self.best.pop(key, None)
+            self.low.pop(key, None)
+            (self.low if winner.match_confidence < gate else self.best)[key] = winner
+        return listed is None
 
     def qualifying(self) -> list[Deal]:
-        return self._ranked(list(self.best.values()))
+        """As OK na ordem do ranking; depois as outras (abaixo da régua e "a conferir"), na ordem da coleta."""
+        rest = [d for d in self.best.values() if d.status != STATUS_OK]
+        return sorted((d for d in self.best.values() if d.status == STATUS_OK), key=lambda d: sort_key(d.as_row())) + rest
 
     def low_conf(self) -> list[Deal]:
-        return self._ranked(list(self.low.values()))[: self.top_n or None]
+        return list(self.low.values())
 
 
 def _grade_from_key(key: str | None) -> Grade | None:
@@ -129,6 +133,8 @@ class Scanner:
         self._wanted_pages: dict[str, dict] = {}  # páginas que faltam salvar → por que valem
         self.reporter = Reporter(settings)
         self.stats = FunnelStats()
+        self._own_set_urls: set[str] = set()    # ofertas já avaliadas com o preço do próprio set
+        self._other_set_urls: set[str] = set()  # em "conferir" só porque o set delas não estava carregado
         self._stop = False
         self._pc_errors = 0      # falhas SEGUIDAS do PriceCharting
         self._pc_down = False    # ≥PC_MAX_CONSECUTIVE_ERRORS → slabs suspensos no run
@@ -464,9 +470,11 @@ class Scanner:
                                     listing.grade_label, listing.set_hint) if p)
         return variant_tokens(blob)
 
-    def _pc_source(self, listing) -> dict:
+    def _pc_source(self, deal: Deal) -> dict:
         """De onde vêm as páginas do PriceCharting: do site ou da pasta de páginas salvas."""
-        source = {"cache_dir": self.settings.pc_cache_dir, "variants": self._listing_variants(listing)}
+        source = {"cache_dir": self.settings.pc_cache_dir, "variants": self._listing_variants(deal.listing)}
+        if plain_card(deal.finishes):
+            source["plain"] = True
         if self.saved_pages is not None:
             source["pages"] = self.saved_pages
         return source
@@ -482,7 +490,7 @@ class Scanner:
             "version": "versão " + " + ".join(words) if words else "versão comum (sem colchetes no nome)",
             "name": f"{deal.product.name} #{deal.product.number}", "set": deal.product.set_name,
             "offers": {}, "gap": float("-inf"), "check_only": True})
-        want["offers"][listing.item_id or listing.url] = listing.grade_label or listing.grade or \
+        want["offers"][listing.offer_id] = listing.grade_label or listing.grade or \
             f"solta {(listing.condition or '').upper()}".strip()
         want["gap"] = max(want["gap"], gross_margin(deal.tcg_reference, listing.price))
         want["check_only"] = want["check_only"] and check_only
@@ -545,6 +553,14 @@ class Scanner:
         deal.ref_window_days = ref.window_days
         deal.ref_column_price = ref.column_price
         deal.margin = gross_margin(ref.price, deal.listing.price)
+        Scanner._check_sales_page(deal)
+
+    @staticmethod
+    def _check_sales_page(deal: Deal) -> None:
+        """Preço de vendas: a página que o deu (``ref_url``) tem de ser a da impressão ofertada."""
+        issue = sales_page_issue(deal.listing, deal.product, deal.ref_url)
+        deal.card_variation = ", ".join(filter(None, [deal.card_variation, issue]))
+        deal.version_doubts = tuple(dict.fromkeys((*deal.version_doubts, *sales_finish_doubt(deal.listing, deal.finishes))))
 
     def _slab_reference(self, deal: Deal) -> str:
         """Referência do slab = mediana de vendas concluídas da MESMA carta, variante,
@@ -557,7 +573,7 @@ class Scanner:
             return "malformed"
         outcome, ref = self._pc_guarded(
             graded_reference, deal.product.name, deal.product.number, deal.product.set_name,
-            grade, **self._pc_source(deal.listing))
+            grade, **self._pc_source(deal))
         if outcome == "not_saved":
             self._want_page(deal, ref)
         if outcome == "ok":
@@ -570,7 +586,7 @@ class Scanner:
         "pc_error" | "not_saved"."""
         outcome, ref = self._pc_guarded(
             raw_condition_reference, deal.product.name, deal.product.number,
-            deal.product.set_name, "LP", **self._pc_source(deal.listing))
+            deal.product.set_name, "LP", **self._pc_source(deal))
         if outcome == "not_saved":
             self._want_page(deal, ref)
         if outcome == "ok":
@@ -586,7 +602,7 @@ class Scanner:
         Falha da fonte é contada e ignorada — nunca derruba slabs/LP nem o run."""
         try:
             ref = raw_plausibility(deal.product.name, deal.product.number, deal.product.set_name,
-                                   **self._pc_source(deal.listing))
+                                   **self._pc_source(deal))
         except PcPageNotSaved as exc:
             st.bump("raw_page_not_saved")
             deal.raw_check = "error"
@@ -615,22 +631,31 @@ class Scanner:
         funil: fonte falhou (`grading_pc_error`), sem página da variante
         (`grading_no_page`), nota máxima sem venda comparável
         (`grading_no_top_reference`) e nota máxima que não paga o custo total
-        (`grading_top_below_cost`). O que sobra entra na tabela com status OK ou
-        MATCH_REVIEW — nada é aprovado para compra; a decisão é do operador."""
+        (`grading_top_below_cost`). As três primeiras vão para "conferir", sem preço, e o
+        padrão especial também, antes de consultar a fonte. O que sobra entra na tabela com status OK ou
+        ABAIXO_DA_REGUA, ou vai a conferir (MATCH_REVIEW) — nada é aprovado para compra; a decisão é do operador."""
         s = self.settings
+        if has_pattern(deal.product.name):
+            st.bump("grading_no_page")
+            self.reporter.add_unpriced(deal.listing, "versão com padrão especial, sem página de vendas "
+                                                     "própria: conferir")
+            return None
         plan = plan_for(s.grading_grader)
         outcome, snap = self._pc_guarded(
             grading_snapshot, deal.product.name, deal.product.number, deal.product.set_name,
-            (plan.top, plan.second), **self._pc_source(deal.listing))
+            (plan.top, plan.second), **self._pc_source(deal))
         if outcome == "not_saved":
             st.bump("grading_page_not_saved")
+            self.reporter.add_unpriced(deal.listing, "graduação: not_saved")
             self._want_page(deal, snap)
             return None
         if outcome == "pc_error":
             st.bump("grading_pc_error")
+            self.reporter.add_unpriced(deal.listing, "graduação: pc_error")
             return None
         if outcome != "ok":
             st.bump("grading_no_page")
+            self.reporter.add_unpriced(deal.listing, "graduação: no_reference")
             return None
         case = build_case(plan, snap, comc_price=deal.listing.price,
                           raw_value=deal.tcg_reference,
@@ -638,20 +663,36 @@ class Scanner:
                           pokemon_rank=deal.pokemon_rank, copies=deal.listing.quantity)
         if case is None:
             st.bump("grading_no_top_reference")
-            return None
-        if case.spread_top <= 0:
-            st.bump("grading_top_below_cost")
+            self.reporter.add_unpriced(deal.listing, "graduação: no_reference")
             return None
         deal.grading = case
+        if case.spread_top <= 0:
+            st.bump("grading_top_below_cost")
+            deal.ref_url = snap.url
+            self._check_sales_page(deal)
+            return self._only_if_doubt(deal)
         deal.ref_url = snap.url
-        status, reasons = classify_grading_row(deal.as_row(), trust=s.trust_confidence)
+        self._check_sales_page(deal)
+        status, reasons = classify_row(deal.as_row(), trust=s.trust_confidence)
+        return self._settle(deal, status, reasons, st)
+
+    def _only_if_doubt(self, deal: Deal) -> Deal | None:
+        """Leitura que não passou no corte de preço. Limpa, morre aqui. Em dúvida, segue marcada (``below_cut``): se a mesma
+        oferta também saiu limpa em outra leitura, a dúvida tem de vencer (``BestDeals.add``)."""
+        status, reasons = classify_row(deal.as_row(), trust=self.settings.trust_confidence,
+                                       extreme_pct=self.settings.extreme_discount_percent)
+        if status != STATUS_REVIEW:
+            return None
+        deal.status, deal.review_reasons, deal.below_cut = status, tuple(reasons), True
+        return deal
+
+    def _settle(self, deal: Deal, status: str, reasons: list[str], st: FunnelStats) -> Deal:
+        """Grava o status da linha: é ele que as saídas leem para deixá-la dentro ou fora do cálculo."""
+        low = deal.match_confidence < self.settings.min_match_confidence
+        if low and status != STATUS_REVIEW:
+            status, reasons = STATUS_REVIEW, [f"confiança<{self.settings.min_match_confidence:.2f}", *reasons]
         deal.status, deal.review_reasons = status, tuple(reasons)
-        if deal.match_confidence < s.min_match_confidence:
-            st.bump("low_confidence")
-        elif status == "OK":
-            st.bump("ok")
-        else:
-            st.bump("review")
+        st.bump("low_confidence" if low else {STATUS_OK: "ok", STATUS_BELOW_RULE: "below_rule"}.get(status, "review"))
         return deal
 
     def _is_lp(self, listing) -> bool:
@@ -659,9 +700,11 @@ class Scanner:
             (listing.condition or "").strip().lower() == "lp"
 
     def process_listing(self, listing, index: TcgIndex, ctx: str | None, kind: str,
-                        stats: FunnelStats | None = None, era: str = "") -> Deal | None:
+                        stats: FunnelStats | None = None, era: str = "",
+                        other_set: bool = False) -> Deal | None:
         """Funil completo de UMA listagem (spec §2-§7). Retorna o Deal aprovado
-        (status OK ou MATCH_REVIEW) ou None; cada saída é contada em `stats`."""
+        (OK, ABAIXO_DA_REGUA ou MATCH_REVIEW), a leitura em dúvida abaixo do corte (``below_cut``) ou None; cada saída é contada em `stats`.
+        ``other_set``: a carta é de um set sem preço carregado neste run → conferir."""
         s = self.settings
         st = stats if stats is not None else self.stats
         st.bump("seen")
@@ -723,10 +766,28 @@ class Scanner:
                 f"{language_label(listing.language)}: descoberta sem referência do mesmo idioma",
             )
             return None
+        if other_set:
+            if listing.offer_id not in self._own_set_urls:
+                if listing.offer_id not in self._other_set_urls:
+                    st.bump("skip_other_set")
+                self._other_set_urls.add(listing.offer_id)
+                self.reporter.add_unpriced(listing, "carta de outro set, sem preço carregado neste run: conferir")
+            return None
+        # `--group all`: a vitrine de outro grupo pode ter listado (ou ainda vai listar) esta mesma oferta.
+        self._own_set_urls.add(listing.offer_id)
+        if listing.offer_id in self._other_set_urls:
+            self._other_set_urls.remove(listing.offer_id)
+            self.reporter.unpriced.pop(listing.offer_id, None)
+            st["skip_other_set"] -= 1
         deal = match(listing, index, s, context_set_key=ctx)
         if deal is None:
             st.bump("match_failed")
             self.reporter.add_unpriced(listing, "carta/variante sem identificação segura no catálogo")
+            return None
+        pattern = pattern_issue(listing, deal.product.name)
+        if pattern:  # antes de raridade, margem e página: o produto casado não é o da oferta
+            st.bump("pattern_mismatch")
+            self.reporter.add_unpriced(listing, f"versão diferente da referência ({pattern}): conferir")
             return None
         deal.era = era  # `classify_row` lê a era: o menor anúncio em set antigo é só nota
         if not self._chase_ok(deal.product):
@@ -755,7 +816,10 @@ class Scanner:
             cap = deal.tcg_reference * (1.0 - s.min_gross_margin)
             if deal.tcg_reference <= 0 or deal.listing.price > cap:
                 st.bump("lp_prefilter")
-                return None
+                weak = self._only_if_doubt(deal)
+                if weak:
+                    weak.review_reasons += ("preço de referência é da NM",)
+                return weak
             outcome = self._lp_reference(deal)
             if outcome != "ok":
                 self.reporter.add_unpriced(listing, "LP: " + outcome)
@@ -764,7 +828,7 @@ class Scanner:
                 return None
         if deal.margin < s.min_gross_margin:
             st.bump("below_discount")
-            return None
+            return self._only_if_doubt(deal)
         if deal.ref_source == "tcgplayer":
             # Link [referência] da carta solta = página do PriceCharting (mais informativa:
             # vendas eBay, gráfico, PSA 10/9) — só para deals aprovados (1-2 requests cada).
@@ -777,7 +841,7 @@ class Scanner:
             else:
                 try:
                     url = product_page_url(deal.product.name, deal.product.number,
-                                           deal.product.set_name, **self._pc_source(listing))
+                                           deal.product.set_name, **self._pc_source(deal))
                 except PcPageNotSaved as exc:
                     link_failed = True
                     st.bump("raw_page_not_saved" if s.raw_plausibility else "pc_link_missing")
@@ -804,16 +868,11 @@ class Scanner:
                     self._raw_plausibility(deal, st)
                 else:
                     deal.raw_check = "error" if link_failed else "missing"
+            else:
+                deal.raw_check = "off"
         status, reasons = classify_row(deal.as_row(), trust=s.trust_confidence,
                                        extreme_pct=s.extreme_discount_percent)
-        deal.status, deal.review_reasons = status, tuple(reasons)
-        if deal.match_confidence < s.min_match_confidence:
-            st.bump("low_confidence")
-        elif status == "OK":
-            st.bump("ok")
-        else:
-            st.bump("review")
-        return deal
+        return self._settle(deal, status, reasons, st)
 
     # --- scan ----------------------------------------------------------------
     @staticmethod
@@ -924,25 +983,25 @@ class Scanner:
                             for _page, listings in self._own_pages(scraper, ts, year, slug, graded):
                                 set_yielded = True
                                 for L in listings:
-                                    if index.resolve_set(L.set_hint, ctx) in (None, ctx) and \
-                                            not self._belongs(ts.name, L.set_hint):
-                                        # Carta de um set que não está carregado neste run: nunca
-                                        # herda o preço deste set só por estar na mesma vitrine.
-                                        self.stats.bump("seen")
-                                        self.stats.bump("skip_other_set")
-                                        continue
-                                    if self._variant_ok(L):
+                                    # Carta de um set que não está carregado neste run ("Base Set
+                                    # 2" sem o Base Set 2): nunca herda o preço deste set nem o de
+                                    # um irmão carregado. Vai para a lista de conferir.
+                                    owner = index.resolve_set(L.set_hint, ctx)
+                                    other_set = not self._belongs(
+                                        ts.name if owner in (None, ctx) else owner, L.set_hint)
+                                    if not other_set and self._variant_ok(L):
                                         english_seen += 1
                                         set_selected += 1
                                     try:
-                                        deal = self.process_listing(L, index, ctx, kind, era=ts.era)
+                                        deal = self.process_listing(L, index, ctx, kind, era=ts.era,
+                                                                    other_set=other_set)
                                     except Exception:  # noqa: BLE001 — 1 listagem não derruba o run
                                         self.stats.bump("listing_errors")
                                         log.exception("Listagem falhou e foi pulada: %s", L.url)
                                         continue
                                     if deal:
                                         deal.era = ts.era
-                                        if not best.add(deal, gate, thr):
+                                        if not best.add(deal, gate, thr) and not deal.below_cut:
                                             self.stats.bump("dedup_dropped")
                                 if time.time() >= next_flush:
                                     self.reporter.flush(best.qualifying(), label,
@@ -1006,7 +1065,7 @@ class Scanner:
             # SEMPRE grava o que foi encontrado (inclusive em erro inesperado): o JSON
             # `_latest` nunca fica desatualizado em silêncio.
             self.reporter.flush(best.qualifying(), label, best.low_conf(), stats=self.stats)
-            log.info("Scan '%s': %d deals (%d OK, %d MATCH_REVIEW, %d low-confidence, "
+            log.info("Scan '%s': %d deals (%d OK, %d a conferir, %d low-confidence, "
                      "%d erros de listagem, %d erros PriceCharting).",
                      label, len(best.qualifying()), self.stats["ok"], self.stats["review"],
                      self.stats["low_confidence"], self.stats["listing_errors"],

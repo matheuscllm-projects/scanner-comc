@@ -59,7 +59,7 @@ def _slab(name, number, price, grade, grader="PSA"):
     return L
 
 
-def test_raw_nm_iconic_20pct_is_ok(index):
+def test_raw_nm_iconic_20pct_is_ok(index, checked_by_sales):
     sc = pl.Scanner(_settings())
     d = sc.process_listing(_raw("Charizard ex", "006", 75.0), index, CTX, pl.KIND_RAW)
     assert d is not None and d.status == "OK"

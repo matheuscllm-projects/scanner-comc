@@ -13,7 +13,7 @@ anúncio e preço. Política do operador (2026-09-02):
   solta LP, de vendas cujo título diga explicitamente LP (``lp_sales``). O título tem
   que citar UMA só nota e o MESMO conjunto de tokens de variante que a listagem
   (``variant_tokens``: reverse, 1st, shadowless, staff, prerelease, cosmos, error,
-  signed, promo). Nota vizinha ou variante diferente NUNCA é proxy.
+  signed, promo, padrão de bola). Nota vizinha ou variante diferente NUNCA é proxy.
 - Janelas (``sales_reference``): ≥3 vendas em 180 dias → ``liquidity="ok"``; ≥3 só em
   365 dias → ``"low"`` (referência válida, marcada baixa-liquidez); 1–2 vendas em 365
   dias → ``"thin"`` (só com ``allow_thin``: slabs, que viram MATCH_REVIEW; LP exige ≥3);
@@ -45,6 +45,7 @@ import logging
 import os
 import re
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -52,6 +53,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .grading import pc_price_key
+from .normalize import NON_HOLO_RE
+from .pokemon_names import POKEMON_NAMES, TRAINER_NAMES
 from .saved_pages import PageNotSaved, SavedPages
 
 BASE_URL = "https://www.pricecharting.com"
@@ -332,6 +335,132 @@ parse_graded_sales = parse_sales  # compatibilidade com o nome antigo
 
 # --- filtros de comparabilidade ------------------------------------------------
 
+# Padrão especial ("Eevee (Master Ball Pattern)", "(Energy Symbol Pattern)", COMC "Master Ball
+# Mirror Foil"): outro produto, com outro preço. O nome da bola basta, com ou sem "pattern";
+# "Master Ball"/"Nest Ball" também são cartas Trainer, então quem chama informa o nome da carta.
+_BALL_NAMES = {f"{b} ball": b for b in (
+    "master", "ultra", "great", "friend", "love", "quick", "dusk", "heavy", "level", "lure",
+    "moon", "fast", "premier", "luxury", "timer", "repeat", "nest", "net", "dive", "heal", "beast",
+    "safari", "dream", "sport", "park", "cherish", "dual", "gs")}
+_BALL_NAMES.update({f"{t} ball": rf"(?:team\s+)?{t}" for t in ("aqua", "magma")})
+_BALL_NAMES["poke ball"] = r"pok(?:e\u0301?|é)"
+_PATTERN_NAMES: dict[str, re.Pattern[str]] = {
+    **{token: re.compile(rf"\b{name}[\s-]*ball\b", re.I) for token, name in _BALL_NAMES.items()},
+    "energy symbol": re.compile(r"\benergy[\s-]+symbols?\b", re.I),
+    # "Team Rocket" sozinho é nome de set e de dono de carta: só vale com pattern/mirror.
+    "team rocket": re.compile(r"\brocket(?:'?s)?[\s-]+(?:pattern|mirror)\b", re.I),
+}
+
+
+# Dono da bola no nome da Trainer: "Rocket's", "Team Rocket's", "Hisuian".
+_BALL_OWNER = r"(?:(?:team\s+)?[\w.]+(?:\s+[\w.]+)?['’]s\s+|team\s+\w+\s+|hisuian\s+)?"
+_PATTERN_TAIL = r"(?:[\s-]+(?:mirror|foil|holo|reverse|pattern)\b)*"
+# Bola fora da lista. "Ball Guy" e "Maxie's Hidden Ball Trick" são Trainer e "Ball Lightning" não é bola.
+_OTHER_BALL_RE = re.compile(rf"(?:([^\W\d_]+)[\s-]+)?\bball\b(?![\s-]+(?:guy|lightning|trick)\b){_PATTERN_TAIL}", re.I)
+_NOT_A_BALL_NAME = frozenset(
+    "a an the and with of japanese english korean chinese german french italian spanish portuguese holo holofoil foil "
+    "reverse mirror pattern common uncommon rare secret promo card pokemon base stamp stamped edition".split())
+# O que vem antes do nome num título de carta ou de venda sem ser o nome de outra carta.
+_TITLE_WORDS = _NOT_A_BALL_NAME | frozenset(
+    "special art illustration full alternate hyper ultra double shiny gold ace spec item trainer tcg psa bgs cgc sgc tag "
+    "gem mint nm lp graded slab sv swsh sm xy bw scarlet violet sword shield sun moon black white".split())
+# Bola fora da lista escrita numa palavra só ("Gigatonball").
+_GLUED_BALL_RE = re.compile(rf"\b([^\W\d_]{{3,}})ball\b{_PATTERN_TAIL}", re.I)
+
+
+# Título de venda: a bola de outro dono ("Rockets Master Ball") e o Pokémon de duas palavras também são outra carta.
+_BALL_OWNERS = frozenset({"team", "rocket", "rockets", "hisuian"})
+_OTHER_CARD_RE = re.compile(
+    r"\b(?:ho[\s-]*oh|chi[\s-]*yu|wo[\s-]*chien|chien[\s-]*pao|ting[\s-]*lu|mr\.?\s*rime|tapu|type:?\s*null|great\s+tusk|scream\s+tail"
+    r"|brute\s+bonnet|flutter\s+mane|slither\s+wing|sandy\s+shocks|roaring\s+moon|walking\s+wake|gouging\s+fire|raging\s+bolt"
+    r"|iron\s+(?:treads|moth|hands|jugulis|thorns|bundle|valiant|leaves|boulder|crown))\b", re.I)
+
+
+# Nomes de treinador que são palavra comum: só valem como dono quando abrem o título ("Red Master Ball PSA 10", "2024 Pokemon Red…").
+_COMMON_OWNER_RE = re.compile(r"\W*(?:(?:(?:19|20)\d\d|pok[eé]mon|tcg|cards?)\W+)*(red|blue|green|n|may|will|rose|rosa|clay|opal|grant|hop|lance|mars|spark|mary)\b", re.I)
+
+
+def _plain(text: str) -> str:
+    """O texto sem acento: "Pokémon" = "Pokemon"."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(c))
+
+
+def _own_balls(card_name) -> list[re.Pattern[str]]:
+    """Bola que é o nome INTEIRO da carta Trainer ("Nest Ball", "Rocket's Master Ball"); em
+    "Eevee Master Ball" ela é o padrão. Colada em pattern/mirror/foil também é o padrão."""
+    name = re.sub(r"\s+", " ", re.sub(r"\[.*?\]", " ", clean_card_name(card_name))).strip()
+    balls = [rx.pattern for tok, rx in _PATTERN_NAMES.items()
+             if tok in _BALL_NAMES and re.fullmatch(_BALL_OWNER + rx.pattern, name, re.I)]
+    if not balls and (other := re.fullmatch(_BALL_OWNER + r"((?:team\s+)?[^\W\d_]+)[\s-]+ball", name, re.I)):
+        balls = [rf"\b{other[1]}[\s-]*ball\b"]                # "Light Ball", "Team Plasma Ball": carta fora da lista
+    return [re.compile(rf"{rx}(?![\s-]+(?:pattern|mirror|foil)\b)", re.I) for rx in balls]
+
+
+def other_card_ball(offer_name: str, card_name, set_name: str | None = None) -> bool:
+    """O texto traz o nome de OUTRA carta junto da bola que dá nome à Trainer: "Eevee Master Ball", "Eevee - Master
+    Ball" ou "Master Ball Eevee" × "Master Ball". Na oferta, qualquer palavra a mais conta. ``set_name`` = o texto é um
+    título de venda desse set: o vendedor escreve de tudo ("GEM MT", "Low Pop"), então só conta nome de carta."""
+    def words(text: str) -> set[str]:
+        return set(re.findall(r"[^\W\d_]+", re.sub(r"['’]", "", _plain(text)).lower()))
+    for rx in _own_balls(card_name):
+        ball = rx.search(offer_name or "")
+        if ball:
+            rest = _split_patterns(offer_name[:ball.start()] + " | " + offer_name[ball.end():])[1]
+            own = words(clean_card_name(card_name))
+            if set_name is None:                                # qualificador entre parênteses é conferido à parte
+                rest = strip_known_variants(RARITY_RE.sub(" ", re.sub(r"[(\[].*?[)\]]", " ", rest)))
+                return bool(words(rest) - own - _TITLE_WORDS)
+            extra = words(rest) - own                           # na venda, "Master Ball (Eevee)" é outra carta
+            before = offer_name[:ball.start()]
+            owner = re.search(r"\w+['’]s\s*$", before) or _COMMON_OWNER_RE.match(before)     # "Misty's", "Red Master Ball"
+            return bool((extra - words(set_name)) & (POKEMON_NAMES | TRAINER_NAMES | _BALL_OWNERS)
+                        or _OTHER_CARD_RE.search(rest) or (owner and words(owner[owner.lastindex or 0]) & extra))
+    return False
+
+
+def _split_patterns(text: str, card_name="") -> tuple[frozenset[str], str]:
+    """(padrões citados, texto sem eles). Ver ``pattern_tokens``."""
+    text = text or ""
+    for rx in _own_balls(card_name):
+        text = rx.sub(" ", text, count=1)
+    found = set()
+    for tok, rx in _PATTERN_NAMES.items():
+        text, n = re.subn(rx.pattern + _PATTERN_TAIL, " | ", text, flags=re.I)
+        if n:
+            found.add(tok)
+    unnamed = _NOT_A_BALL_NAME | set(re.findall(r"[^\W\d_]+", clean_card_name(card_name).lower()))
+
+    def other(m: re.Match[str]) -> str:
+        word = (m.group(1) or "").lower()
+        if word and word not in unnamed:
+            found.add(f"{word} ball")
+            return " | "
+        found.add("pattern")
+        return f" {m.group(1) or ''} | "
+
+    text = _GLUED_BALL_RE.sub(other, _OTHER_BALL_RE.sub(other, text))
+    text, n = re.subn(r"\bpattern\b", " ", text, flags=re.I)
+    if n:
+        found.add("pattern")
+    return frozenset(found), text
+
+
+def pattern_tokens(text: str, card_name="") -> frozenset[str]:
+    """Padrões especiais citados no texto ("master ball", "energy symbol"…), sem contar UMA vez a
+    bola que é o próprio nome da carta: em "Nest Ball 123/131 Poke Ball" só a Poke Ball é padrão.
+    Bola fora da lista vira "<palavra> ball". O token "pattern" quer dizer padrão que não dá para
+    identificar: não pode ser tratado como igual a nenhum outro, nem a outro "pattern"."""
+    return _split_patterns(text, card_name)[0]
+
+
+def strip_known_variants(text: str) -> str:
+    """O texto sem os padrões especiais e sem as variantes de ``variant_tokens``."""
+    text = _split_patterns(text)[1]
+    for _, rx in _VARIANT_PATTERNS:
+        text = rx.sub(" ", text)
+    return text.replace("|", " ")
+
+
 _VARIANT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("reverse", re.compile(r"\breverse\b", re.I)),
     ("1st", re.compile(r"\b1st\b|\bfirst[\s-]+ed(?:ition)?\b", re.I)),
@@ -340,7 +469,7 @@ _VARIANT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("prerelease", re.compile(r"\bpre[\s-]?release\b", re.I)),
     ("cosmos", re.compile(r"\bcosmos\b", re.I)),
     ("error", re.compile(r"\b(?:error|err|misprint(?:ed)?)\b", re.I)),
-    ("signed", re.compile(r"\b(?:signed|autographed?)\b", re.I)),
+    ("signed", re.compile(r"\b(?:signed|autograph(?:ed|s)?)\b", re.I)),
     ("promo", re.compile(r"\bpromos?\b", re.I)),  # "Black Star Promos" (set) = "Promo" (título)
     # Produtos NÃO comparáveis com a carta normal (ruído real: "2021 Celebrations Metal
     # UPC PSA 8" na página do Charizard 4/102): reimpressão Classic Collection/Celebrations,
@@ -352,13 +481,64 @@ _VARIANT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
+# Raridade e arte por extenso dizem QUAL é a carta, não outra impressão; o carimbo ao lado continua contando.
+RARITY_RE = re.compile(
+    r"\b(?:(?:special|illustration|ultra|super|hyper|mega|attack|double|secret|shiny|radiant|ace spec|holo|art|amazing|rainbow|gold)\s+)*rare\b"
+    r"|\b(?:full|special|alternate|alt)\s+art\b|\btrainer gallery\b|\b(?:un)?common\b", re.I)
+# Impressão que muda o preço e não tem token em ``variant_tokens``.
+_PRINT_RE = {tok: re.compile(rf"\b(?<!no )(?<!non )(?<!non-){rx}\b", re.I) for tok, rx in (
+    ("stamped", r"stamp(?:ed)?"), ("Pokemon League", r"(?:pokemon )?league"), ("championship", "championships?"), ("winner", "winner"),
+    ("Pokemon Center", "pokemon center"), ("Prize Pack", r"prize\W*pack"), ("snowflake", r"snow\W*flake"), ("cracked ice", r"crack(?:ed)?\W*ice"),
+    ("red cheeks", "red cheeks"), ("Toys R Us", r"toys?\W*r\W*us"),
+    ("4th print", r"(?:4th|fourth)\W+(?:4th\W+)?print(?:ing)?"), ("sketch", "sketch(?:ed)?"),
+    ("printing error", r"mis\W?cuts?|mis\W?prints?|crimp(?:ed)?|ink\W+(?:error|smear)|double\W+print(?:ed)?|holo\W+bleed"),
+    ("confetti", "confetti"), ("galaxy holo", r"galaxy\W+(?:holo(?:foil)?|foil)"), ("gold border", r"gold\W*border(?:ed)?"),
+    ("altered", "altered"), ("off center", r"off\W*cent(?:er|re)(?:ed)?"), ("Build A Bear", r"build\W*a\W*bear"),
+    ("McDonald's", r"mc\W?donald\W?s?"), ("GameStop", r"game\W?stop"),
+    ("textured", "textured?"), ("glossy", "gloss(?:y)?"), ("sparkle", "sparkles?"), ("black dot", r"black\W+dot"),
+    ("Deck Exclusive", r"(?:theme\W+)?deck\W+exclusive"), ("EB Games", r"eb\W?games?"), ("E3", r"(?<![\w/#-])e3(?![\w/-])"))}
+# Só na leitura das VENDAS: na oferta, "Mirror" e "Non-Holo" têm motivo próprio (``matcher._version_doubts``).
+_SALE_ONLY_RE = {"mirror": re.compile(r"\bmirror\b", re.I), "non-holo": NON_HOLO_RE}
+
+
+def print_tokens(text: str) -> set[str]:
+    """Carimbo, liga, campeonato… citados. "Staff Stamp" = "(Staff)": o token de staff/prerelease já o confere."""
+    found = {t for t, rx in _PRINT_RE.items() if rx.search(_plain(text))}
+    return found - {"stamped"} if variant_tokens(text) & {"staff", "prerelease"} else found
+
+
+def beyond_name(text: str, card_name) -> str:
+    """O texto sem acento e sem o nome da carta: em "Unfair Stamp" e "Pokemon League Headquarters", "Stamp" e "League" são o nome."""
+    text, words = _plain(text), re.findall(r"\w+", _plain(clean_card_name(card_name)))
+    return re.sub(r"\b" + r"\W+".join(words) + r"\b", " | ", text, flags=re.I) if words else text
+
+
+def extra_prints(text: str, card_name, set_name="") -> set[str]:
+    """O leitor de impressões de qualquer texto (oferta ou venda): as que ele cita e o produto não tem."""
+    product = f"{beyond_name(str(card_name), card_name)} {set_name}"
+    extra = print_tokens(beyond_name(text, card_name)) - print_tokens(product)
+    return extra - {"stamped"} if variant_tokens(product) & {"staff", "prerelease"} else extra
+
+
+def _other_finish(title: str, card_name, plain: bool = False) -> bool:
+    text, product = beyond_name(title, card_name), beyond_name(str(card_name), card_name)
+    return any(rx.search(text) and not rx.search(product) for t, rx in _SALE_ONLY_RE.items() if not (plain and t == "non-holo"))
+
+
+def spelled_out(text: str) -> str:
+    """O texto com cada padrão especial numa grafia só: "Masterball" vira "master ball"."""
+    found, rest = _split_patterns(text)
+    return " ".join([rest, *sorted(found)])
+
+
 def variant_tokens(text: str) -> frozenset[str]:
     """Tokens de variante presentes no texto (palavras inteiras, sem diferenciar
     maiúsculas): "reverse" (reverse holo/foil), "1st" (1st/first edition), "shadowless"
     ("non-shadowless" = unlimited, não conta), "staff", "prerelease" (pre-release),
     "cosmos", "error" (error/err/misprint), "signed" (signed/autograph), "promo",
     e os NÃO comparáveis "metal", "classic" (Classic Collection/Celebrations), "jumbo",
-    "custom" (custom/replica/proxy/reprint/fake).
+    "custom" (custom/replica/proxy/reprint/fake). O padrão especial (bola, Energy
+    Symbol) fica em ``pattern_tokens``, que precisa do nome da carta.
     Uma venda só é comparável quando o conjunto do seu título é IGUAL ao da listagem:
     venda sem token só casa listagem sem token, e vice-versa."""
     text = text or ""
@@ -825,11 +1005,28 @@ def _load_page(url: str, cache_dir: str | None, pages: SavedPages | None) -> str
     return body
 
 
+def has_pattern(card_name) -> bool:
+    """Produto com padrão especial no nome ("Eevee (Master Ball Pattern)"): a página da carta
+    comum não serve, e a grafia da página própria não foi verificada → sem referência aqui."""
+    return bool(pattern_tokens(card_name, card_name))
+
+
+def _card_sales(page: str, card_name, set_label="", plain: bool = False) -> list[dict]:
+    """Vendas da página, sem as que citam um padrão ou carimbo que o produto não tem: "Eevee 074/131 Master Ball PSA 10"
+    é o padrão, mesmo sem a palavra "pattern", também na página da Trainer "Master Ball"; "Eevee Stamped" é outra impressão.
+    ``plain``: a carta comum não é holo, e a venda "Non Holo" é dela."""
+    return [s for s in parse_sales(page) if not pattern_tokens(s["title"], card_name)
+            and not other_card_ball(s["title"], card_name, str(set_label or ""))
+            and not extra_prints(s["title"], card_name, set_label or "") and not _other_finish(s["title"], card_name, plain)]
+
+
 def _product_path(card_name, number, set_label, cache_dir: str | None = None,
                   variants: frozenset[str] = frozenset(), pages: SavedPages | None = None) -> str | None:
     """Busca (nome+número+set) → ``choose_path`` (match exato) → path ``/game/...`` ou
     None. Rede/bloqueio → ``PcError``. Reverse/1st/shadowless têm página PRÓPRIA no
     PriceCharting (as vendas ficam lá, não na da carta comum): ela tem preferência."""
+    if has_pattern(card_name):
+        return None
     if pages is not None:
         return _saved_path(card_name, number, set_label, variants, pages)
     set_name = pc_console_label(set_label)
@@ -921,7 +1118,7 @@ class GradingSnapshot:
 
 
 def grading_snapshot(card_name, number, set_label, grades, cache_dir: str | None = None,
-                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None) -> GradingSnapshot | None:
+                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None, plain: bool = False) -> GradingSnapshot | None:
     """Nome+número+set+variante → página EXATA da variante → referências por nota
     (mesma regra dos slabs: mediana de vendas da MESMA certificadora+nota+variante),
     censo de população e volume. None = nenhuma página casa carta+variante (nunca usa
@@ -929,7 +1126,9 @@ def grading_snapshot(card_name, number, set_label, grades, cache_dir: str | None
     set_name = clean_set_name(set_label)
     base_name = clean_card_name(card_name)
     num = norm_number(number)
-    if pages is None:
+    if has_pattern(card_name):
+        path = None
+    elif pages is None:
         body = fetch_page(search_url(card_name, number, set_label), cache_dir=cache_dir)
         path = choose_variant_path(search_card_paths(body), card_name, number, set_label, variants)
     elif frozenset(variants) - _PAGE_NEUTRAL_VARIANTS <= set(_PRINT_VARIANT_SLUG_WORD):
@@ -945,10 +1144,11 @@ def grading_snapshot(card_name, number, set_label, grades, cache_dir: str | None
     sales = parse_sales(page)
     if pages is None and not parse_grade_prices(page) and not sales:
         raise PcError(f"PriceCharting sem tabelas de preço/vendas em {url} (layout mudou?)")
+    card_sales = _card_sales(page, card_name, set_name, plain)
     refs: dict[str, SalesRef | None] = {}
     comps_180d: dict[str, int] = {}
     for grade in grades:
-        comps = comparable_sales(sales, grade.grader, grade.value, grade.qualifier, variants)
+        comps = comparable_sales(card_sales, grade.grader, grade.value, grade.qualifier, variants)
         refs[grade.key] = sales_reference(comps, url, grade.label, allow_thin=True)
         comps_180d[grade.key] = len(recent_only(comps, SALES_MAX_AGE_DAYS))
     return GradingSnapshot(url=url, refs=refs, pop=parse_pop_report(page),
@@ -959,7 +1159,7 @@ def grading_snapshot(card_name, number, set_label, grades, cache_dir: str | None
 # --- API usada pelo pipeline ---------------------------------------------------
 
 def product_page_url(card_name, number, set_label, cache_dir: str | None = None,
-                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None) -> str | None:
+                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None, plain: bool = False) -> str | None:
     """URL da página EXATA da carta no PriceCharting (mesmo match nome+número+set dos
     slabs) — usada como link `[referência]` das cartas soltas (operador 2026-09-02: a
     página do PC é mais informativa: vendas eBay, gráfico, PSA 10/9). O PREÇO raw continua
@@ -971,7 +1171,7 @@ def product_page_url(card_name, number, set_label, cache_dir: str | None = None,
 
 
 def graded_reference(card_name, number, set_label, grade, cache_dir: str | None = None,
-                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None) -> SalesRef | None:
+                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None, plain: bool = False) -> SalesRef | None:
     """Nome+número+set+nota → SalesRef (mediana de vendas da MESMA certificadora + nota +
     subcategoria + variante) ou None — nunca inventa. ``variants`` = ``variant_tokens``
     da listagem da COMC. A coluna EXATA da nota, quando a página tem, vai em
@@ -981,7 +1181,7 @@ def graded_reference(card_name, number, set_label, grade, cache_dir: str | None 
     if found is None:
         return None
     url, page = found
-    comps = comparable_sales(parse_sales(page), grade.grader, grade.value, grade.qualifier, variants)
+    comps = comparable_sales(_card_sales(page, card_name, set_label, plain), grade.grader, grade.value, grade.qualifier, variants)
     ref = sales_reference(comps, url, grade.label, allow_thin=True)
     if ref is None:
         log.info("PC: %s #%s sem vendas comparáveis de %s%s em %d dias (%d fora da janela).",
@@ -998,7 +1198,7 @@ def graded_reference(card_name, number, set_label, grade, cache_dir: str | None 
 def raw_condition_reference(card_name, number, set_label, condition: str = "LP",
                             cache_dir: str | None = None,
                             variants: frozenset[str] = frozenset(),
-                            pages: SavedPages | None = None) -> SalesRef | None:
+                            pages: SavedPages | None = None, plain: bool = False) -> SalesRef | None:
     """Carta SOLTA em condição LP → SalesRef (mediana de ≥3 vendas cujo título diz LP /
     Lightly Played, sem nota nem outra condição, mesma variante) ou None. Só "LP" é
     suportado (ValueError para outra condição: NM/EX-NM vêm do TCGplayer). LP nunca
@@ -1009,7 +1209,7 @@ def raw_condition_reference(card_name, number, set_label, condition: str = "LP",
     if found is None:
         return None
     url, page = found
-    comps = lp_sales(parse_sales(page), variants)
+    comps = lp_sales(_card_sales(page, card_name, set_label, plain), variants)
     ref = sales_reference(comps, url, "LP", allow_thin=False)
     if ref is None:
         log.info("PC: %s #%s sem ≥%d vendas LP comparáveis%s em %d dias (%d achadas).",
@@ -1019,7 +1219,7 @@ def raw_condition_reference(card_name, number, set_label, condition: str = "LP",
 
 
 def raw_plausibility(card_name, number, set_label, cache_dir: str | None = None,
-                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None) -> SalesRef | None:
+                     variants: frozenset[str] = frozenset(), pages: SavedPages | None = None, plain: bool = False) -> SalesRef | None:
     """TESTE DE PLAUSIBILIDADE da referência raw NM (operador, 2026-09-06): mediana
     de ≥3 vendas concluídas de carta SOLTA (qualquer condição, sem nota, mesma
     variante) em até 365 dias. NUNCA substitui o TCGplayer market — o pipeline só
@@ -1030,5 +1230,5 @@ def raw_plausibility(card_name, number, set_label, cache_dir: str | None = None,
     if found is None:
         return None
     url, page = found
-    comps = ungraded_sales(parse_sales(page), variants)
+    comps = ungraded_sales(_card_sales(page, card_name, set_label, plain), variants)
     return sales_reference(comps, url, "raw", allow_thin=False)

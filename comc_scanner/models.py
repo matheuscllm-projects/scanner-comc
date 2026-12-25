@@ -1,12 +1,42 @@
 """Data models shared across the scanner."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
+from urllib.parse import unquote
 
 from .ranking import UNRANKED, compute_metrics
 
 STATUS_OK = "OK"
 STATUS_REVIEW = "MATCH_REVIEW"
+STATUS_BELOW_RULE = "ABAIXO_DA_REGUA"   # sem dúvida nenhuma, só não alcança o corte: margem à vista, fora do ranking e dos totais
+# "Na dúvida, excluir a oferta do cálculo de arbitragem" (Matheus, 24/12/2026): a linha em revisão sai sem estes campos.
+CALC_FIELDS = frozenset({
+    "margin_pct", "roi_pct", "spread_abs", "profit_abs", "grading_breakeven_pct", "grading_spread_top",
+    "grading_spread_second", "grading_ev", "grading_ev_roi_pct", "grading_pts_pokemon", "grading_pts_scarcity",
+    "grading_pts_demand", "grading_pts_economy", "grading_score"})
+
+
+def without_calc(row: dict) -> dict:
+    return {k: None if k in CALC_FIELDS else v for k, v in row.items()}
+
+
+OLD_ROW = "gravada antes da regra: refazer o scan"
+
+
+def stored_review(row: dict) -> list[str]:
+    """Motivos já gravados na linha em revisão. Sem a margem, recalcular perderia o "desconto-extremo" e a daria por OK.
+    Linha de arquivo anterior a 24/12/2026 não traz `version_doubts`: ninguém conferiu a versão, então não vale como limpa."""
+    if row.get("status") == STATUS_REVIEW:
+        return str(row.get("review_reasons") or "motivo não gravado").split(" · ")
+    return [] if "version_doubts" in row or row.get("unpriced_reason") else [OLD_ROW]
+
+
+def card_doubts(row: dict) -> list[str]:
+    """Dúvida de carta, versão ou acabamento: a mesma para carta solta, LP, slab e graduação."""
+    named = [f"versão-especial({row['card_variation']})"] if row.get("card_variation") else []
+    return named + [d for d in str(row.get("version_doubts") or "").split(" · ") if d]
+
 
 # Chave da nota (como gravada em ComcListing.grade) → rótulo de entrega.
 _GRADE_QUALIFIER_LABELS = (
@@ -79,6 +109,13 @@ class ComcListing:
     variation: str = ""    # versão especial da MESMA carta: "Pokemon League", "#49.2" (vazio = comum)
     language: str = ""     # en/ja/ko/zh/...; inferred when absent in source markup
 
+    @property
+    def offer_id(self) -> str:
+        """Identidade da OFERTA: o endereço, numa grafia só (relativo ou completo, %C3%A9 ou %c3%a9, maiúscula, barra final).
+        O ``item_id`` é da CARTA: a solta, a PSA 10 e a PSA 9 têm o mesmo. Parâmetro ("?…") nunca apareceu e fica como está."""
+        path = re.sub(r"^https?://(?:www\.)?comc\.com(?=/)", "", unquote(self.url or "").casefold()).rstrip("/")
+        return f"https://www.comc.com{path}" if path.startswith("/") else path or self.item_id or ""
+
 
 @dataclass(slots=True)
 class Deal:
@@ -118,6 +155,10 @@ class Deal:
     ref_variant_issue: str = ""
     # Versão especial da oferta que a referência (raw OU slab) não nomeia → MATCH_REVIEW.
     card_variation: str = ""
+    # Mirror, promo, acabamento sem preço próprio ou mais de um possível, versão mais cara → MATCH_REVIEW em qualquer fonte.
+    version_doubts: tuple[str, ...] = ()
+    finishes: tuple[str, ...] = ()   # acabamentos que o catálogo lista para a carta, com ou sem preço no dia
+    below_cut: bool = False       # não passou no corte de preço: só serve para a dúvida vencer outra leitura da mesma oferta
     status: str = STATUS_OK       # OK | MATCH_REVIEW (match/preço não confiável o bastante)
     review_reasons: tuple[str, ...] = ()
     # Modo grading (2026-11-16): a conta de graduar esta listagem
@@ -174,6 +215,7 @@ class Deal:
             "tcg_mid": self.price.mid if self.ref_source == "tcgplayer" else None,
             "ref_variant_issue": self.ref_variant_issue,
             "card_variation": self.card_variation,
+            "version_doubts": " · ".join(self.version_doubts),
             "era": self.era,
             "confidence": round(self.match_confidence, 2),
             "match_reason": self.match_reason,
@@ -189,4 +231,4 @@ class Deal:
         }
         if self.grading is not None:
             row.update(self.grading.as_row())
-        return row
+        return without_calc(row) if self.status == STATUS_REVIEW else row

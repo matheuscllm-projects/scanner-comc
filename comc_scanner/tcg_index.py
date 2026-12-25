@@ -122,6 +122,11 @@ class TcgIndex:
                 self.by_set_number.setdefault((set_key, num_key), []).append(card)
         self._groups_loaded.add(group_id)
 
+    @staticmethod
+    def finish_price(price: TcgPrice) -> tuple[float, str] | None:
+        """(preço, campo) de um acabamento: market, senão mid, senão low."""
+        return next(((float(v), f) for f in _PRICE_FIELDS if (v := getattr(price, f)) is not None and v > 0), None)
+
     def reference_price(
         self, card: TcgCard, prefer_subtype: str | None = None
     ) -> tuple[float, str, str] | None:
@@ -141,18 +146,9 @@ class TcgIndex:
             price = card.subtypes.get(sub)
             if not price:
                 continue
-            for field in _PRICE_FIELDS:
-                val = getattr(price, field)
-                if val is not None and val > 0:
-                    return float(val), sub, field
+            if found := self.finish_price(price):
+                return found[0], sub, found[1]
 
         # Fallback: cheapest available subtype/field present on this product.
-        cheapest: tuple[float, str, str] | None = None
-        for sub, price in card.subtypes.items():
-            for field in _PRICE_FIELDS:
-                val = getattr(price, field)
-                if val is not None and val > 0:
-                    if cheapest is None or val < cheapest[0]:
-                        cheapest = (float(val), sub, field)
-                    break
-        return cheapest
+        priced = [(found[0], sub, found[1]) for sub, price in card.subtypes.items() if (found := self.finish_price(price))]
+        return min(priced, key=lambda p: p[0], default=None)

@@ -48,7 +48,7 @@ def normalize_set(s: str) -> str:
     """Canonical key for a set name from either COMC or TCGCSV."""
     raw = _strip_accents(s or "").lower()
     raw = _SET_CODE_PREFIX.sub("", raw)  # drop a leading "swsh07:"/"sv01:" code (colon intact)
-    return _basic(raw)
+    return re.sub(r"\bbase set ii\b", "base set 2", _basic(raw))
 
 
 def set_contains(a: str, b: str) -> bool:

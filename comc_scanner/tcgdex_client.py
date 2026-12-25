@@ -54,8 +54,11 @@ def _adapt_card(full: dict) -> tuple[dict, list[dict]] | None:
     tcgplayer = (full.get("pricing") or {}).get("tcgplayer") or {}
     product_id: int | None = None
     price_rows: list[dict] = []
+    unpriced: list[str] = []
     for finish, data in tcgplayer.items():
         if not isinstance(data, dict) or data.get("productId") is None:
+            if finish in _FINISH_TO_SUBTYPE:       # acabamento sem preço no dia existe: conta como possível
+                unpriced.append(_FINISH_TO_SUBTYPE[finish])
             continue
         try:
             product_id = int(data["productId"])  # mesmo productId nas finishes da carta
@@ -68,6 +71,7 @@ def _adapt_card(full: dict) -> tuple[dict, list[dict]] | None:
         price_rows.append(row)
     if product_id is None:
         return None
+    price_rows += [{"productId": product_id, "subTypeName": s, **dict.fromkeys(_PRICE_FIELDS)} for s in unpriced]
 
     image = full.get("image") or ""
     product = {

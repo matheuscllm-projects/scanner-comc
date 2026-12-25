@@ -38,6 +38,19 @@ _CURRENCY_RE = re.compile(r'id="?dropdown_selected_currency"?[^>]*>\s*([A-Z]{3})
 _TRANSLATED_RE = re.compile(r'<html\b[^>]*\btranslated-(?:ltr|rtl)\b', re.I)
 
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+OUT_OF_GIT = ("data",)      # pastas do .gitignore
+
+
+def git_warning(folder) -> str:
+    """Aviso se a pasta pode ir num commit: a página salva pode mostrar o nome da conta logada no site."""
+    path = Path(folder).resolve()
+    if not path.is_relative_to(REPO_ROOT) or path.relative_to(REPO_ROOT).parts[:1] in [(p,) for p in OUT_OF_GIT]:
+        return ""
+    return (f"AVISO: a pasta {path} não está fora do git, e a página salva pode mostrar o nome da sua conta. "
+            "Use data/pricecharting.")
+
+
 class PageNotSaved(RuntimeError):
     """A página desta carta não está na pasta, ou o arquivo não serve (a mensagem diz por quê)."""
 

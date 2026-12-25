@@ -160,7 +160,7 @@ def test_jumbo_listing_priced_as_normal_card_goes_to_review():
         d = _process(idx, _listing("Charizard", "11", 40.0, hint), "evolutions")
         assert d.status == "MATCH_REVIEW", hint
     d = _process(idx, _listing("Charizard", "11", 40.0, "Pokemon XY - Evolutions - Base"), "evolutions")
-    assert d.status == "OK"
+    assert d.status != "MATCH_REVIEW"
 
 
 def test_1st_edition_hint_uses_the_1st_edition_price_of_any_finish():
@@ -415,7 +415,7 @@ def test_variation_number_matches_the_card_and_special_version_goes_to_review():
     d = matcher.match(league, _evs_index(), Settings(), context_set_key=ctx)
     assert d.product.product_id == 2
     status, reasons = classify_row(d.as_row())
-    assert status == "MATCH_REVIEW" and "versão-especial(Pokemon League)" in reasons
+    assert status == "MATCH_REVIEW" and "versão-especial(Pokemon League" in str(reasons)
     # slab também: a venda comparável não distingue o carimbo da liga
     row = {**d.as_row(), "ref_source": "pricecharting-sales", "listing_type": "PSA 10", "ref_n_sales": 5}
     assert classify_row(row)[0] == "MATCH_REVIEW"
@@ -509,7 +509,7 @@ def test_card_of_another_set_in_a_good_page_is_skipped(tmp_path, monkeypatch):
     page = PLATINUM * 1 + [_listing("Holo - Dialga", "5", 61.0 + i, "Pokemon - Platinum - Base", item_id=f"p{i}")
                            for i in range(8)] + ARCEUS[:1]
     sc, best, _ = _path_scan(tmp_path, monkeypatch, {"2009/certo": page}, paths=("certo",))
-    assert sc.stats["skip_other_set"] == 2  # a mesma vitrine nas 2 passadas (soltas e slabs)
+    assert sc.stats["skip_other_set"] == 1  # só a passada das soltas a manda para conferir
     assert all(d.listing.price >= 60 for d in best.qualifying())
 
 

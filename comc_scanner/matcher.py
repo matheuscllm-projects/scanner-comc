@@ -11,14 +11,18 @@ Tiers (confidence):
 from __future__ import annotations
 
 import re
+from urllib.parse import unquote
 
 from .config import Settings
 from .margin import gross_margin
-from .models import ComcListing, Deal, TcgCard, TcgPrice
+from .models import ComcListing, Deal, TcgCard, TcgPrice, TcgProduct
 from .normalize import (
-    fuzzy_ratio, is_non_holo, normalize_name, parse_number, parse_set_total, subtype_hint,
+    NON_HOLO_RE, fuzzy_ratio, is_non_holo, normalize_name, parse_number, parse_set_total, subtype_hint,
 )
-from .pricecharting_client import clean_card_name, variant_tokens
+from .pricecharting_client import (
+    RARITY_RE, beyond_name, clean_card_name, extra_prints, other_card_ball, pattern_tokens, print_tokens, spelled_out,
+    strip_known_variants, variant_tokens,
+)
 from .tcg_index import TcgIndex
 
 # Variantes que a referência do TCGplayer só cobre quando o PRODUTO as nomeia. "promo" e
@@ -30,6 +34,20 @@ _NAME_TIE = 3.0  # nomes a menos de 3 pontos do melhor são empate
 # Palavras que não distinguem um padrão do outro: a COMC escreve "Master Ball Mirror Foil"
 # onde o TCGplayer escreve "(Master Ball Pattern)".
 _GENERIC_QUALIFIERS = frozenset({"pattern", "mirror", "foil", "holo", "reverse"})
+# Sobras de uma variante já reconhecida ("Staff Stamp", "Black Star Promo", "Reverse Holofoil").
+_VARIANT_LEFTOVERS = frozenset({"edition", "ed", "holofoil", "card", "version", "print"})
+# Palavra de qualificador que descreve a própria carta (arte, raridade, dono do Supporter): não é outra impressão.
+_SAME_CARD_WORDS = frozenset({"full", "alternate", "alt", "art", "secret", "rare", "shiny", "prime",
+                              "ghetsis", "giovanni", "cyrus", "lysandre"})
+# Etiqueta do slab: certificadora e nota ("CGC 8.5 NM/Mint+", "BGS 10 Black Label").
+_GRADE_RE = re.compile(
+    r"\b(?:psa|cgc|bgs|bvg|sgc|tag|mnt|ace|beckett|\d+(?:\.\d+)?|gem|mint|nmnt|nm|mt|near|ex|excellent|vg|very|good|gd|g|fair|fr"
+    r"|poor|pr|pristine|perfect|black label|authentic)\b", re.I)
+# Na descrição ("1999 Pokemon Jungle - [Base] #49.2"): ano, número e as palavras de toda página.
+_METADATA_RE = re.compile(r"#\s*\S+|\b(?:19|20)\d{2}\b|\b(?:tcg|base|set)\b", re.I)
+# A COMC escreve a versão depois do segmento "Base": "… - Jungle - [Base] - Pokemon League".
+_HINT_TAIL_RE = re.compile(r"\bBase\b\]?\s+-\s+(.+)$", re.I)
+_PRODUCT_QUAL_RE = re.compile(r"\([^)]*\)?|\[[^\]]*\]?")
 _NAME_SURE = 80.0  # abaixo disto (e sem um nome contido no outro) é provável outra carta
 
 
@@ -38,9 +56,7 @@ def _same_name(listing_name: str, product_name: str, score: float) -> bool:
     ("Special Art Rare - Zapdos ex" ⊃ "Zapdos ex"). "Leafeon" × "Flareon" dá 71.
     O nome do TCGplayer perde antes o número ("Zapdos ex - 202/165") e o apóstrofo, que
     a COMC omite ("Erikas Invitation")."""
-    def words(name: str) -> set[str]:
-        return set(normalize_name(re.sub(r"['’]", "", name)).split())
-    ta, tb = words(listing_name), words(clean_card_name(product_name))
+    ta, tb = _words(listing_name), _words(clean_card_name(product_name))
     return score >= _NAME_SURE or bool(ta and tb and (ta <= tb or tb <= ta))
 
 
@@ -89,7 +105,10 @@ def _best_name(
 
 
 def _signal(listing: ComcListing) -> str:
-    return " ".join(filter(None, (listing.raw_name, listing.set_hint, listing.description)))
+    """Tudo o que a oferta diz da carta: título, versão, set, etiqueta do slab e descrição. Toda comparação lê daqui;
+    campo novo da oferta entra aqui. O apelido do vendedor fica de fora: "Pokemon League Cards" é nome de loja."""
+    return " | ".join(filter(None, (listing.raw_name, listing.variation, listing.set_hint, listing.grade_label,
+                                    listing.description)))
 
 
 def _pick_variant(
@@ -103,11 +122,11 @@ def _pick_variant(
     não cita. Se ainda sobrar mais de um, a referência mais BARATA e ``ambíguo=True``."""
     scored = [(fuzzy_ratio(norm_name, normalize_name(c.product.name)), c) for c in cards]
     best = max(s for s, _ in scored)
-    said = set(normalize_name(_signal(listing)).split())
+    said = _words(spelled_out(_signal(listing)))                  # "Masterball" = "Master Ball", na oferta e no produto
 
     def rank(card: TcgCard) -> int:
         quals = {t for q in _QUALIFIER_RE.findall(card.product.name)
-                 for t in normalize_name(q).split()
+                 for t in _words(spelled_out(q))
                  if not t.isdigit() and t not in _GENERIC_QUALIFIERS}
         return 1 if not quals else (2 if quals <= said else 0)
 
@@ -123,6 +142,23 @@ def _pick_variant(
     return min(final, key=ref), best, len(final) > 1 or (top == 0 and len(tied) > 1)
 
 
+def pattern_issue(listing: ComcListing, product_name: str) -> str:
+    """Padrão especial (bola, Energy Symbol…) só na oferta ou só no produto → motivo, ou "".
+    São produtos diferentes, com preços diferentes: não há comparação possível."""
+    # Cada campo repete o nome da carta no máximo uma vez, então é lido em separado. Os
+    # outros não trazem o nome: "Nest Ball" em "… - Base - Nest Ball" seria o padrão.
+    if other_card_ball(listing.raw_name, product_name):
+        return "bola no nome de outra carta"
+    said = {t for text in (listing.raw_name, listing.grade_label)
+            for t in pattern_tokens(text, product_name)}
+    said |= pattern_tokens(" | ".join(filter(None, (listing.variation, listing.set_hint, listing.description))))
+    ref = pattern_tokens(product_name, product_name)
+    if "pattern" in said | ref:  # sem nome conhecido não há como dizer que é o mesmo
+        return "padrão especial sem nome conhecido"
+    return ", ".join([f"{t} só na oferta" for t in sorted(said - ref)]
+                     + [f"{t} só na referência" for t in sorted(ref - said)])
+
+
 def _variant_issue(listing: ComcListing, card: TcgCard, sub_type: str) -> str:
     """Impressão da listagem ≠ impressão da referência usada → texto do motivo, ou ""."""
     said = variant_tokens(_signal(listing))
@@ -135,16 +171,183 @@ def _variant_issue(listing: ComcListing, card: TcgCard, sub_type: str) -> str:
         out.append("non-holo só na oferta")
     covered = variant_tokens(f"{card.product.name} {card.product.set_name}")
     out.extend(f"{t} só na oferta" for t in sorted((said & _PRODUCT_VARIANTS) - covered))
+    # O contrário só pede revisão: "Eevee" casada com o produto "Eevee (Staff)".
+    out.extend(f"{t} só na referência"
+               for t in sorted((variant_tokens(card.product.name) & _PRODUCT_VARIANTS) - said))
+    out.extend(filter(None, [pattern_issue(listing, card.product.name)]))
     return ", ".join(out)
 
 
+def _words(text: str) -> set[str]:
+    """Palavras sem apóstrofo, que a COMC omite ("Erikas Invitation")."""
+    return set(normalize_name(re.sub(r"['’]", "", text)).split())
+
+
+def _odd_words(text: str, product: TcgProduct) -> set[str]:
+    """Palavras de um qualificador que podem ser outra impressão. Não são: variante com token próprio, padrão
+    especial, arte/raridade e o número da própria carta."""
+    tokens = variant_tokens(text)
+    words = _words(strip_known_variants(RARITY_RE.sub(" ", NON_HOLO_RE.sub(" ", text))))
+    words -= _GENERIC_QUALIFIERS | _VARIANT_LEFTOVERS | _SAME_CARD_WORDS | {"unlimited", "pokemon", "and"}
+    if tokens & {"staff", "prerelease"}:
+        words -= {"stamp", "stamped"}
+    if "promo" in tokens:
+        words -= {"black", "star"}
+    own = {parse_number(product.number), parse_set_total(product.number)}
+    return {w for w in words if parse_number(w) not in own}
+
+
+def _offer_odd_words(listing: ComcListing, product: TcgProduct) -> set[str]:
+    """Versão sem carimbo conhecido ("Red Cheeks") em cada campo da oferta, sem o que é metadado: a nota na etiqueta;
+    ano, set e número na descrição. Um campo por vez: o "Staff" do nome "League Staff" não explica o "Stamped" do set."""
+    tail = _HINT_TAIL_RE.search(listing.set_hint or "")
+    fields = (listing.raw_name, listing.variation, tail.group(1) if tail else "", _GRADE_RE.sub(" ", listing.grade_label or ""))
+    about = _METADATA_RE.sub(" ", listing.description or "")
+    return set().union(*(_odd_words(f, product) for f in fields), _odd_words(about, product) - _words(listing.set_hint or ""))
+
+
+def _product_quals(product: TcgProduct) -> str:
+    """Qualificadores do nome no TCGplayer, sem o professor de "Professor's Research (Professor Oak)"."""
+    quals = _PRODUCT_QUAL_RE.findall(product.name)
+    if normalize_name(product.name).startswith("professor"):
+        quals = [q for q in quals if not normalize_name(q).startswith("professor ")]
+    return " ".join(quals)
+
+
 def _variation_issue(listing: ComcListing, card: TcgCard) -> str:
-    """Versão especial da oferta (``listing.variation``) que o produto não nomeia, ou "".
-    1st/staff/prerelease… ficam fora: já são conferidas token a token (``variant_tokens``)."""
-    if variant_tokens(listing.variation):
-        return ""
-    said = set(normalize_name(listing.variation).split()) - _GENERIC_QUALIFIERS
-    return listing.variation if said - set(normalize_name(card.product.name).split()) else ""
+    """Versão que só um dos lados nomeia, ou "". Vale em qualquer fonte de preço (carta solta, LP e slab): do lado
+    da oferta, ``listing.variation``, o fim do set ("… - Base - Pokemon League") e o carimbo em qualquer campo;
+    do lado do produto, o que está entre parênteses ("Pikachu (Red Cheeks)")."""
+    product = card.product
+    prints = extra_prints(_signal(listing), product.name, product.set_name)
+    known = _words(f"{product.name} {product.set_name} {' '.join(prints)}")
+    only_offer = prints | (_offer_odd_words(listing, product) - known)
+    quals = _product_quals(product)
+    said = _signal(listing)
+    only_ref = (variant_tokens(quals) | print_tokens(beyond_name(product.name, product.name))) - variant_tokens(said) - print_tokens(
+        f"{said} {product.set_name}")
+    only_ref |= {w for w in _odd_words(quals, product) if len(w) > 1 or not w.isalpha()} - _words(f"{said} {' '.join(only_ref)}")
+    if variant_tokens(said) & {"staff", "prerelease"}:
+        only_ref -= {"stamp", "stamped"}
+    return ", ".join([f"{t} só na oferta" for t in sorted(only_offer)] + [f"{t} só na referência" for t in sorted(only_ref)])
+
+
+def sales_page_issue(listing: ComcListing, product: TcgProduct, url: str) -> str:
+    """LP e slab: a oferta e o produto podem dizer "(Stamped)" e o preço vir da página da carta COMUM. O que os
+    dois nomeiam tem de estar no endereço da página que deu o preço. Staff, 1st e afins ficam fora: a venda já
+    precisa repetir o token deles no título."""
+    slug = _words(unquote(url or "").rsplit("/", 1)[-1])
+    words = {w for w in _odd_words(_product_quals(product), product) if len(w) > 1 or not w.isalpha()} | _offer_odd_words(listing, product)
+    words -= _words(f"{clean_card_name(product.name)} {product.set_name}")
+    words |= {p for p in extra_prints(f"{_signal(listing)} | {product.name}", clean_card_name(product.name), product.set_name)
+              if not _words(p) - {"pokemon"} <= slug}
+    missing = sorted(words - slug)
+    return f"página de vendas sem {', '.join(missing)}" if missing else ""
+
+
+# Motivos próprios na lista a conferir, para contar cada um (definição do dono, 24/12/2026).
+FOIL_MANY = "Foil com mais de um acabamento possível"
+PLAIN_MANY = "sem rótulo, mais de um acabamento possível"
+PRICIER_REVERSE = "Reverse mais cara: conferir à mão"      # condição para liberar: CLAUDE.md
+_ONLY_NAMES = {"reverse": "Reverse", "1st": "1ª edição"}
+_HOLO_RE = re.compile(r"\b(?:holo(?:foil|graphic)?|foil)\b", re.I)
+_UNLIMITED_RE = re.compile(r"\bunlimited\b", re.I)
+_METADATA_NUMBER_RE = re.compile(r"\s*#\s*\S+")
+_VAGUE_WORDS = _VARIANT_LEFTOVERS - {"holofoil"}
+
+
+def _said_finish(text: str) -> set[str]:
+    """Acabamento e tiragem que o texto diz: "plain" (Non-Holo), "holo", "reverse", "1st", "unlimited"."""
+    said = set(variant_tokens(text) & {"reverse", "1st"})
+    if is_non_holo(text):
+        said.add("plain")
+    if _HOLO_RE.search(strip_known_variants(NON_HOLO_RE.sub(" ", text))):      # o "Foil" de "Master Ball Mirror Foil" é do padrão
+        said.add("holo")
+    if _UNLIMITED_RE.search(text):
+        said.add("unlimited")
+    return said
+
+
+def _fitting(said: set[str], finishes: tuple[str, ...]) -> list[str]:
+    """Os acabamentos da carta que combinam com o que foi dito. Sem rótulo, Reverse e 1ª edição ficam fora: viriam ditas."""
+    fits = [f for f in finishes if ("1st" in f.lower()) == ("1st" in said)]
+    if "unlimited" in said:
+        fits = [f for f in fits if "unlimited" in f.lower()]
+    if "plain" in said:
+        return [f for f in fits if not re.search("holo|reverse", f.lower())]
+    if "reverse" in said:
+        return [f for f in fits if "reverse" in f.lower()]
+    if "holo" in said:
+        return [f for f in fits if "holo" in f.lower()]
+    return [f for f in fits if "reverse" not in f.lower()]
+
+
+def plain_card(finishes: tuple[str, ...]) -> bool:
+    """A versão comum da carta não é holo? Aí a venda "Non Holo" é dela mesma (caso real: Charmander de Evolutions)."""
+    common = [f for f in finishes if "reverse" not in f.lower()]
+    return bool(common) and not any("holo" in f.lower() for f in common)
+
+
+def _finish_doubts(said: set[str], finishes: tuple[str, ...], sub_used: str, rarity: str = "") -> list[str]:
+    """O que a oferta diz do acabamento aponta UM acabamento da carta, com preço próprio?
+    Acabamento sem preço no dia também conta como possível."""
+    if "plain" in said and said & {"holo", "reverse"} or {"1st", "unlimited"} <= said:
+        return ["a oferta se contradiz no acabamento"]
+    unsaid = [{t for t in ("reverse", "1st") if t in f.lower()} - said for f in finishes]
+    if unsaid and all(unsaid):                          # nenhuma versão comum no catálogo para ser a da oferta calada
+        names = " ou ".join(sorted({_ONLY_NAMES[t] for u in unsaid for t in u}))
+        return [f"a carta só existe em {names} no catálogo, e a oferta não diz"]
+    fits = _fitting(said, finishes)
+    if len(fits) > 1:
+        return [FOIL_MANY if "holo" in said else PLAIN_MANY if not said else "mais de um acabamento possível"]
+    own = sorted(said - {"1st", "reverse"})             # as duas já são conferidas na referência e na página de vendas
+    if not finishes and "holo" in rarity.lower():       # slab sem linha de preço no catálogo: a raridade diz que é holo
+        own = [t for t in own if t != "holo"]
+    if own and (not fits or sub_used and sub_used != fits[0]):
+        return [f"{' '.join(own).replace('plain', 'non-holo')} sem preço próprio"]
+    return []
+
+
+def sales_finish_doubt(listing: ComcListing, finishes: tuple[str, ...]) -> list[str]:
+    """LP, slab e graduação: a página de vendas junta os acabamentos da carta, salvo Reverse e 1ª edição."""
+    said = _said_finish(_signal(listing))
+    if finishes and said & {"1st", "reverse"} and not _fitting(said, finishes):
+        return ["o catálogo não tem o acabamento da oferta"]
+    mixed = [f for f in finishes if ("1st" in f.lower()) == ("1st" in said) and "reverse" not in f.lower()]
+    return ["a página de vendas não separa o acabamento"] if len(mixed) > 1 and "reverse" not in said else []
+
+
+def _version_doubts(listing: ComcListing, card: TcgCard, index: TcgIndex, sub_used: str) -> list[str]:
+    """Dúvidas de versão e acabamento que valem em qualquer fonte de preço, com o motivo escrito."""
+    product, text, said = card.product, _signal(listing), _said_finish(_signal(listing))
+    quals = _product_quals(product)
+    named = variant_tokens(quals) - {"reverse", "1st"} | pattern_tokens(quals) | _odd_words(quals, product)
+    out = []
+    if "mirror" in _words(" ".join(beyond_name(t, product.name) for t in (text, product.name))):       # "Silver Mirror" é o nome
+        out.append("Mirror não diz qual é a versão")
+    known = variant_tokens(f"{product.name} {product.set_name} {product.rarity or ''}")
+    sales = listing.graded or (listing.condition or "").strip().lower() == "lp"      # na carta solta NM, `_variant_issue` já confere os outros
+    own_product = {"promo", "classic"} | (_PRODUCT_VARIANTS if sales else set())
+    out += [f"{t} sem preço próprio" for t in sorted(variant_tokens(text) & own_product - known)]
+    tails = [m.group(1) for t in (listing.set_hint, _METADATA_NUMBER_RE.sub("", listing.description or "")) if (m := _HINT_TAIL_RE.search(t or ""))]
+    vague = [w for field in (*_QUALIFIER_RE.findall(listing.raw_name), beyond_name(listing.raw_name, product.name), listing.variation, *tails,
+                             _GRADE_RE.sub(" ", listing.grade_label or "")) if (w := _words(field)) and w <= _VAGUE_WORDS]
+    only_ref = _said_finish(quals) - said - ({"holo"} if named else set())      # "(Cosmos Holo)" = "Cosmos"
+    if only_ref or any((w := _words(q)) and w <= _VAGUE_WORDS for q in _PRODUCT_QUAL_RE.findall(product.name)):
+        out.append(f"a versão na referência é {quals}, e a oferta não confirma")
+    if vague:
+        out.append(f"{' '.join(sorted(vague[0]))} não diz qual é a versão")
+    out += _finish_doubts(said, tuple(card.subtypes), sub_used, product.rarity or "")
+    if named or said:                                   # compara com os outros produtos da carta E com os outros acabamentos do próprio
+        name = normalize_name(clean_card_name(product.name))
+        same = [c for c in index.by_set_number.get((index.resolve_set(product.set_name), parse_number(product.number)), [])
+                if normalize_name(clean_card_name(c.product.name)) == name]
+        prices = [index.finish_price(p) for c in (same or [card]) for p in c.subtypes.values()]
+        own = index.finish_price(card.subtypes[sub_used]) if sub_used else None
+        if len(prices) > 1 and (own is None or None in prices or own[0] > min(p[0] for p in prices) + 0.005):
+            only_reverse = "reverse" in said and "1st" not in said and not named
+            out.append(PRICIER_REVERSE if only_reverse else "versão mais cara que a mais barata da carta")
+    return out
 
 
 def _build_deal(
@@ -164,7 +367,8 @@ def _build_deal(
                     price=TcgPrice(product_id=card.product.product_id, sub_type=prefer),
                     tcg_reference=0.0, price_field_used="", sub_type_used=prefer,
                     margin=float("-inf"), match_confidence=confidence, match_reason=reason,
-                    card_variation=_variation_issue(listing, card))
+                    card_variation=_variation_issue(listing, card), finishes=tuple(card.subtypes),
+                    version_doubts=tuple(_version_doubts(listing, card, index, "")))
     ref_price, sub_used, field_used = ref
     margin = gross_margin(ref_price, listing.price)
     return Deal(
@@ -179,6 +383,8 @@ def _build_deal(
         match_reason=reason,
         ref_variant_issue=_variant_issue(listing, card, sub_used),
         card_variation=_variation_issue(listing, card),
+        finishes=tuple(card.subtypes),
+        version_doubts=tuple(_version_doubts(listing, card, index, sub_used)),
     )
 
 

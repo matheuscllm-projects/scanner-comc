@@ -55,7 +55,7 @@ COMC (set-path browse, 2 passadas por set: cartas soltas + slabs)
                          raw LP       = mediana de ≥3 vendas "LP" da mesma carta (PriceCharting)
                          slab         = mediana de vendas da MESMA certificadora+nota+variante
  → desconto = (ref − COMC)/ref ≥ MIN_DISCOUNT_PERCENT (20)
- → status OK / MATCH_REVIEW → ranking (ROI bruto → desconto → spread → popularidade)
+ → status OK / MATCH_REVIEW (a conferir) → ranking só das OK (ROI bruto → desconto → spread → popularidade)
  → results/comc_deals_<escopo>_latest.json → comc_summary.py (tabela modelo MYP)
 ```
 
@@ -131,9 +131,10 @@ COMC (só a passada de cartas soltas, condição NM exata)
   e nota máxima que não paga o custo (`grading_top_below_cost`). O resto entra na
   tabela.
 - **Status**: `OK` = carta identificada (confiança ≥ 0.90), valor cru `market`, nota
-  máxima com ≥3 vendas, censo utilizável e valor esperado ≥ 0. `MATCH_REVIEW` com
+  máxima com ≥3 vendas, censo utilizável e valor esperado ≥ 0. `MATCH_REVIEW` (a conferir: sem pontos, retorno, empate nem ranking) com
   motivo: `confiança<x`, `cru:mid|low`, `cru:market÷médio(m)`, `vendas<3(n=…)`, `censo: <motivo>`,
-  `censo-CGC-aproximado`, `VE<0`, `retorno-extremo(≥300%)`. Notas que não mudam o
+  `censo-CGC-aproximado`, `retorno-extremo(≥300%)`. `VE<0` sozinho não é dúvida: a linha sai
+  `ABAIXO_DA_REGUA`, com a conta à vista, em lista própria, fora do ranking, do Top N e dos totais. Notas que não mudam o
   status: `baixa-liquidez(365d)`, `2ª-nota-sem-ref`.
 - **Limites declarados na entrega (não esconder):** a taxa do censo é HISTÓRICA (quem
   gradua escolhe as melhores cópias — não é a chance desta cópia; a conferência do
@@ -168,8 +169,15 @@ Vendas/mês | Cópias COMC | Pokémon | Carta | Set | Tipo | Ref | Conf | Status
    python comc_summary.py results/comc_deals_grupo<N>_latest.json -o results/comc-grupo<N>-<data>.md --group <N>
    ```
    Cole o `.md` **VERBATIM**. Ele traz cabeçalho (contagens, limiares, slabs aceitos,
-   **funil** do scan) e DUAS seções — 🟢 **OK** e ⚠️ **MATCH_REVIEW** (validar
-   manualmente) — ambas na ordem do ranking. A formatação de linha tem UMA fonte:
+   **funil** do scan) e DUAS seções — 🟢 **OK**, na ordem do ranking, e ⚠️ **A conferir**
+   (`MATCH_REVIEW`), na ordem da coleta. Regra do Matheus (24/12/2026): "Na dúvida, excluir a
+   oferta do cálculo de arbitragem" — a linha a conferir sai sem margem, ROI nem spread, não
+   ocupa vaga do Top N nem entra em contagem por limiar; a conta por motivo abre a lista. No
+   JSON ela fica em `review` (`deals` e `count` são só as OK); no CSV, depois das OK, com o
+   status e sem margem. Entre as duas, quando houver, vem 🟡 **Só abaixo da régua** (`ABAIXO_DA_REGUA`): carta e
+   preços certos, com a margem à vista, fora do ranking e dos totais (`liquidez-não-verificada`: a comparação com
+   vendas falhou, achou menos de 3 vendas ou está desligada). O status nasce em `pipeline.Scanner._settle`;
+   `comc_summary.py` aplica a mesma regra de novo, para JSON antigo, e nunca devolve a OK uma linha em revisão. A formatação de linha tem UMA fonte:
    `comc_scanner/reporter.py` (`render_rows_table`/`render_row_line`/`classify_row`).
 3. **Mostre TODAS as linhas.**
 4. Colunas: `# | Margem venda % | ROI aquisição % | COMC$ | Ref$ | Spread$ | Pokémon | Carta | Set | Idioma | Tipo | Ref | Conf | Status | Links`
@@ -178,7 +186,9 @@ Vendas/mês | Cópias COMC | Pokémon | Carta | Set | Tipo | Ref | Conf | Status
    - `Ref` = `TCG market|mid|low` ou `PC vendas <nota|LP> (n=…, mês..mês)`;
    - `Status` = `OK` ou `MATCH_REVIEW · motivos` (confiança <0.90, `preço:mid/low`,
      `vendas<3(n=…)`, `coluna÷vendas`, `TCG÷vendas-raw(m)`, `impressão≠ref(…)`, `versão-especial(…)`,
-     `market÷médio(m)`, `market÷menor-anúncio(m)`, `desconto-extremo(≥N%)`); notas que não
+     `market÷médio(m)`, `market÷menor-anúncio(m)`, `desconto-extremo(≥N%)`, `Mirror não diz qual é a versão`, `… sem preço próprio`,
+     `… mais de um acabamento possível`, `versão mais cara…`, `Reverse mais cara: conferir à mão`) ou
+     `ABAIXO_DA_REGUA · liquidez-não-verificada`; notas que não
      rebaixam: `TCGplayer-a-partir-de(m)`, `sem-checagem-de-vendas`
      + nota `baixa-liquidez(365d)`;
    - `Links` = `[oferta](COMC) · [referência](página da carta no PriceCharting — raw, LP e slab;
@@ -249,8 +259,8 @@ Configuração por env (`.env.example` lista tudo): `MIN_DISCOUNT_PERCENT`,
   (`pricecharting_client.raw_plausibility`; qualquer condição, sem nota — por isso
   NÃO serve de referência financeira); divergência >40% (`RAW_SALES_DEVIATION_MAX`)
   → `MATCH_REVIEW · TCG÷vendas-raw(m)`. Caso real que motivou: Base Set Charizard
-  4/102 market US$868 vs vendas US$329. `RAW_PLAUSIBILITY=0` desliga; falha da
-  fonte só conta no funil. (b) **desconto extremo** — desconto ≥
+  4/102 market US$868 vs vendas US$329. `RAW_PLAUSIBILITY=0` desliga, e aí nenhuma
+  carta solta sai aprovada; falha da fonte ou menos de 3 vendas → `ABAIXO_DA_REGUA`, fora do ranking e dos totais. (b) **desconto extremo** — desconto ≥
   `EXTREME_DISCOUNT_PERCENT` (default 60; 0 desliga) → `MATCH_REVIEW ·
   desconto-extremo`, nunca descartado. Os dois valores viajam no JSON do run e a
   entrega os reusa (`comc_summary.py` nunca reclassifica com outro limiar).
@@ -262,12 +272,31 @@ Configuração por env (`.env.example` lista tudo): `MIN_DISCOUNT_PERCENT`,
   estragada. Em set recente, menor anúncio igual ou abaixo do preço da COMC → nota
   `TCGplayer-a-partir-de(m)`. O low não diz a condição da
   cópia: é sinal, nunca referência. Checagem com vendas do PriceCharting que não rodou →
-  nota `sem-checagem-de-vendas`. Cortes ainda não calibrados com uma rodada real.
+  `ABAIXO_DA_REGUA · liquidez-não-verificada`, com a nota `sem-checagem-de-vendas`. Cortes ainda não calibrados com uma rodada real.
+
+- **Versão e acabamento (24/12/2026; regra "na dúvida, excluir")**: termo de versão sem preço próprio confirmado vai a
+  conferir, em qualquer campo e fonte de preço (`matcher._version_doubts`); "Mirror" vai sempre. Mais de um acabamento
+  possível também, mesmo com o menor preço: "Holo"/"Foil" em carta com Holofoil e Reverse, e sem rótulo em carta com
+  Normal e Holofoil ou Normal e Unlimited. Versão mais cara que a mais barata da mesma carta (Master Ball, 1ª edição e
+  outras nomeadas) idem. Termo novo no código: escreva o significado dele em `tests/test_varredura_versoes.py`.
+- **Reverse mais cara (decisão do Diretor, 24/12/2026)**: vai à lista à parte com o motivo "Reverse mais cara: conferir à
+  mão". Condição para liberar: 15 ou mais conferidas à mão contra a página, sem nenhum erro, com o rótulo
+  " - Reverse Holo" batendo com a carta e com o preço da própria Reverse. Se passar, a trava sai só para a Reverse
+  rotulada pela COMC; Master Ball, 1ª edição e outras nomeadas continuam travadas. Medida: 24 de 153 ofertas a conferir,
+  17 delas Reverse. Limites da medida: só Evolving Skies e Base Set, e acabamento sem preço guardado não aparece, então os
+  casos de mais de um acabamento podem ser mais.
+- **Duas leituras da mesma oferta**: a leitura com dúvida vence a limpa, nas duas ordens (`pipeline.BestDeals.add` e
+  `Reporter.flush`); a oferta aparece uma vez só. A chave é a OFERTA (`ComcListing.offer_id`, o endereço numa grafia só);
+  o `item_id` da COMC é da CARTA e junta a solta com as notas dela. A leitura em dúvida que não passa no corte de preço sai
+  do funil marcada `below_cut`: sozinha não é listada, mas vence a leitura limpa da mesma oferta.
+- **Carta que no catálogo só existe em Reverse ou 1ª edição**, com a oferta calada: a conferir, com o mesmo motivo em carta
+  solta, LP e slab.
+- **Venda com termo de versão** que a carta não tem fica fora da mediana. "Non Holo" conta quando a carta comum não é holo.
 
 ## Testes
 
 ```bash
-python -m pytest tests/    # 495 testes — offline, sem rede, sem browser
+python -m pytest tests/    # 1301 testes — offline, sem rede, sem browser
 ```
 
 `tests/fixtures/` traz páginas REAIS: vitrine ungraded (2026-06-08), duas vitrines
@@ -305,7 +334,7 @@ results/                 saídas (gitignored)
 
 - Código = **branch + PR**; nunca push direto na `main`.
 - Dados de scan, `.env`, caches e perfis de navegador não entram no repo.
-- Versão: **0.7.0** (`pyproject.toml` + `CHANGELOG.md`, 2026-12-22).
+- Versão: **0.7.1** (`pyproject.toml` + `CHANGELOG.md`, 2026-12-23).
 
 
 ## Autonomia do Claude (operador, 30/11/2026)

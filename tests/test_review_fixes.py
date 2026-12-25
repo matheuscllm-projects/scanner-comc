@@ -172,7 +172,7 @@ def test_exact_column_far_from_sales_median_is_match_review(index, monkeypatch):
 
 
 def test_classify_row_flags_slab_with_raw_reference_and_funnel_keeps_unknown_keys():
-    status, reasons = classify_row({"confidence": 0.95, "price_field": "market",
+    status, reasons = classify_row({"version_doubts": "", "confidence": 0.95, "price_field": "market",
                                     "ref_source": "tcgplayer", "listing_type": "PSA 10"})
     assert status == "MATCH_REVIEW" and "slab×ref-raw" in reasons
     lines = funnel_lines({"seen": 3, "listing_errors": 2, "novo_contador": 7})
@@ -206,7 +206,7 @@ def test_thin_sales_is_match_review_and_low_liquidity_is_only_a_note(index, monk
 def test_missing_ref_n_sales_is_unknown_not_zero():
     """Payload antigo sem o campo ref_n_sales: contagem DESCONHECIDA — não vira
     `vendas<3`. Com n=2 explícito, vira."""
-    row = {"confidence": 0.95, "price_field": "vendas PSA 10 (n=?)", "ref_source": "pricecharting-sales",
+    row = {"version_doubts": "", "confidence": 0.95, "price_field": "vendas PSA 10 (n=?)", "ref_source": "pricecharting-sales",
            "listing_type": "PSA 10", "tcg_reference": 99.99}
     status, reasons = classify_row(row)
     assert status == "OK" and not any(r.startswith("vendas<3") for r in reasons)

@@ -5,6 +5,11 @@ Trava: uma coluna `Links` com "[oferta](COMC) · [referência](onde conferir o p
 (fonte do preço), `Status` OK/MATCH_REVIEW com motivos + notas — linha suspeita
 marcada, nunca escondida. Métricas: Margem venda %, ROI aquisição %, Spread$ (nunca "lucro").
 """
+import csv
+import json
+
+import pytest
+
 import comc_scanner.reporter as reporter_mod
 from comc_scanner.models import ComcListing, Deal, TcgPrice, TcgProduct
 from comc_scanner.reporter import (FUNNEL_LABELS, TRUST_CONFIDENCE, _links_cell, _ref_label,
@@ -107,11 +112,11 @@ def test_legacy_json_sources_are_flagged_and_labelled():
 
 
 def test_classify_row_is_the_single_source_of_truth():
-    assert classify_row({"confidence": 0.95, "price_field": "market"}) == ("OK", [])
-    assert classify_row({"confidence": 0.8, "price_field": "mid"})[1] == ["confiança<0.90", "preço:mid"]
-    assert classify_row({"confidence": 0.95, "price_field": "market", "ref_source": "tcgplayer",
+    assert classify_row({"version_doubts": "", "confidence": 0.95, "price_field": "market"}) == ("OK", [])
+    assert classify_row({"version_doubts": "", "confidence": 0.8, "price_field": "mid"})[1] == ["confiança<0.90", "preço:mid"]
+    assert classify_row({"version_doubts": "", "confidence": 0.95, "price_field": "market", "ref_source": "tcgplayer",
                          "listing_type": "PSA 10"})[1] == ["slab×ref-raw"]
-    sales = {"confidence": 0.95, "price_field": SALES_PSA10, "ref_source": "pricecharting-sales",
+    sales = {"version_doubts": "", "confidence": 0.95, "price_field": SALES_PSA10, "ref_source": "pricecharting-sales",
              "listing_type": "PSA 10", "tcg_reference": 100.0}
     assert classify_row({**sales, "ref_n_sales": 3}) == ("OK", [])
     assert classify_row({**sales, "ref_n_sales": 2}) == ("MATCH_REVIEW", ["vendas<3(n=2)"])
@@ -128,7 +133,7 @@ def test_classify_row_is_the_single_source_of_truth():
 def test_classify_row_column_sanity_against_sales_median():
     """Coluna exata informativa >30% longe da mediana de vendas → revisar; dentro → OK;
     ausente → nada a checar."""
-    base = {"confidence": 0.95, "price_field": SALES_PSA10, "ref_source": "pricecharting-sales",
+    base = {"version_doubts": "", "confidence": 0.95, "price_field": SALES_PSA10, "ref_source": "pricecharting-sales",
             "listing_type": "PSA 10", "tcg_reference": 60.0, "ref_n_sales": 5}
     assert classify_row({**base, "ref_column_price": 99.99}) == \
         ("MATCH_REVIEW", ["coluna÷vendas(99.99)"])
@@ -139,15 +144,15 @@ def test_classify_row_column_sanity_against_sales_median():
 
 
 def test_classify_row_legacy_sources():
-    assert classify_row({"confidence": 0.95, "price_field": "PSA 10", "ref_source": "pricecharting",
+    assert classify_row({"version_doubts": "", "confidence": 0.95, "price_field": "PSA 10", "ref_source": "pricecharting",
                          "ref_n_sales": 0, "tcg_reference": 99.99}) == \
         ("MATCH_REVIEW", ["ref=coluna(antigo)"])
-    assert classify_row({"confidence": 0.95, "price_field": "GRADE 9.5",
+    assert classify_row({"version_doubts": "", "confidence": 0.95, "price_field": "GRADE 9.5",
                          "ref_source": "pricecharting-proxy"}) == ("MATCH_REVIEW", ["ref~proxy"])
 
 
 def test_low_liquidity_is_a_note_not_a_status_change():
-    row = {"confidence": 0.95, "price_field": "vendas PSA 9 (n=4, 2025-10..2026-08)",
+    row = {"version_doubts": "", "confidence": 0.95, "price_field": "vendas PSA 9 (n=4, 2025-10..2026-08)",
            "ref_source": "pricecharting-sales", "listing_type": "PSA 9", "tcg_reference": 100.0,
            "ref_n_sales": 4, "ref_liquidity": "low", "ref_window_days": 365}
     assert classify_row(row) == ("OK", [])
@@ -155,7 +160,7 @@ def test_low_liquidity_is_a_note_not_a_status_change():
     assert _status_cell(row) == "OK · baixa-liquidez(365d)"
     for liq in ("ok", "thin", "", None):
         assert row_notes({**row, "ref_liquidity": liq}) == []
-    both = {**row, "confidence": 0.5}
+    both = {**row, "version_doubts": "", "confidence": 0.5}
     assert _status_cell(both) == "MATCH_REVIEW · confiança<0.90 · baixa-liquidez(365d)"
 
 
@@ -190,16 +195,18 @@ def test_title_and_docstring_use_operator_vocabulary():
 
 
 def test_legacy_row_with_profit_abs_only_renders_spread_column():
-    """JSON antigo traz `profit_abs` e não `spread_abs`: a célula Spread$ usa o valor
-    antigo (nunca fica vazia)."""
+    """JSON antigo traz `profit_abs` e não `spread_abs`: a célula Spread$ usa o valor antigo se a linha
+    está OK; a conferir, sai sem margem, ROI nem spread."""
     row = {"margin_pct": 30.74, "roi_pct": 44.39, "comc_price": 69.25, "tcg_reference": 99.99,
            "profit_abs": 30.74, "pokemon": "Luxray", "card_number": "Luxray ex 195/167",
            "set": "SV06", "listing_type": "CGC 10 Pristine", "price_field": "CGC 10 PRISTINE",
-           "ref_source": "pricecharting", "confidence": 0.95, "ref_n_sales": 0,
+           "ref_source": "pricecharting", "version_doubts": "", "confidence": 0.95, "ref_n_sales": 0,
            "comc_url": "https://www.comc.com/x", "ref_url": "https://www.pricecharting.com/y"}
     line = render_rows_table([row]).splitlines()[2]
-    assert line.startswith("| 1 | 30.74 | 44.39 | 69.25 | [99.99](https://www.pricecharting.com/y) | 30.74 | Luxray |")
+    assert line.startswith("| 1 | — | — | 69.25 | [99.99](https://www.pricecharting.com/y) | — | Luxray |")
     assert "MATCH_REVIEW · ref=coluna(antigo)" in line
+    line = render_rows_table([{**row, "ref_source": "pricecharting-sales", "ref_n_sales": 5}]).splitlines()[2]
+    assert line.startswith("| 1 | 30.74 | 44.39 | 69.25 | [99.99](https://www.pricecharting.com/y) | 30.74 | Luxray |")
 
 
 def test_listing_type_labels():
@@ -249,3 +256,68 @@ def test_funnel_labels_new_keys_order_and_wording():
                      f"{labels['lp_prefilter']}: 2",
                      f"{labels['lp_no_reference']}: 1",
                      f"{labels['lp_pc_error']}: 3"]
+
+
+def test_seller_name_never_becomes_a_formula_in_the_csv(tmp_path):
+    path = tmp_path / "x.csv"
+    reporter_mod.Reporter._write_csv([{"seller": "=1+1", "margin_pct": -5}, {"seller": "\t=1", "margin_pct": 1},
+                                      {"seller": "loja", "margin_pct": 5}], path)
+    assert path.read_text(encoding="utf-8").splitlines() == ["seller,margin_pct", "'=1+1,-5", "'\t=1,1", "loja,5"]
+
+
+# --- "a conferir" fora do cálculo de arbitragem (Matheus, 24/12/2026) --------------------------------
+
+def _scan(tmp_path, monkeypatch, top_n):
+    """Uma passada pelo funil: 3 certas, 2 a conferir (a de MAIOR margem entre elas) e 2 descartadas."""
+    from comc_scanner import pipeline as pl
+    from comc_scanner.config import Settings
+    from comc_scanner.tcg_index import TcgIndex
+    prices = {"Pikachu": 100.0, "Eevee": 100.0, "Mew": 100.0, "Ditto": 1000.0, "Snorlax": 100.0, "Onix": 100.0, "Abra": 100.0}
+    index = TcgIndex()
+    index.add_group(1, "Jungle", "JU",
+                    [{"productId": i, "name": n, "url": f"https://www.tcgplayer.com/product/{i}", "extendedData": [{"name": "Number", "value": f"{i}/64"}, {"name": "Rarity", "value": "Rare"}]}
+                     for i, n in enumerate(prices, 1)],
+                    [{"productId": i, "subTypeName": "Holofoil", "marketPrice": p} for i, p in enumerate(prices.values(), 1)])
+    sc = pl.Scanner(Settings(results_dir=tmp_path, scan_slabs=False, iconic_only=False, top_n=top_n))
+    best = pl.BestDeals(top_n)
+    paid = {"Snorlax": (75.0, "NM"), "Ditto": (100.0, "NM"), "Pikachu": (50.0, "NM"), "Eevee": (60.0, "NM"), "Mew": (70.0, "NM"),
+            "Onix": (95.0, "NM"), "Abra": (50.0, "HP")}
+    for name, (price, condition) in paid.items():
+        listing = ComcListing(raw_name=name + (" (Snowflake)" if name == "Snorlax" else ""), price=price, url=f"https://www.comc.com/{name}",
+                              condition=condition, set_hint="Jungle", number_hint=f"{list(prices).index(name) + 1}/64")
+        if deal := sc.process_listing(listing, index, None, pl.KIND_RAW, stats=sc.stats):
+            best.add(deal, sc.settings.min_match_confidence, sc.settings.min_gross_margin)
+    printed = sc.reporter.flush(best.qualifying(), "t", best.low_conf(), stats=sc.stats)
+    return sc, printed
+
+
+@pytest.mark.parametrize("top_n", [0, 2])
+def test_review_rows_leave_the_calculation_in_every_output(tmp_path, monkeypatch, top_n, checked_by_sales):
+    import comc_summary
+    sc, printed = _scan(tmp_path, monkeypatch, top_n)
+    ok, review = ["Pikachu", "Eevee", "Mew"][:top_n or None], ["Snorlax", "Ditto"]                    # ranking; ordem da coleta
+    assert (sc.stats["ok"], sc.stats["review"], sc.stats["below_discount"], sc.stats["skip_condition"]) == (3, 2, 1, 1)
+    saved = json.loads((tmp_path / "comc_deals_t_latest.json").read_text(encoding="utf-8"))
+    assert [r["card"] for r in saved["deals"]] == ok and saved["count"] == len(ok) and [r["card"] for r in saved["review"]] == review
+    with (tmp_path / "comc_deals_t_latest.csv").open(encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert [r["card"] for r in rows] == ok + review and [bool(r["margin_pct"]) for r in rows] == [True] * len(ok) + [False] * 2
+    for r in [*saved["review"], *rows[len(ok):]]:
+        assert not (r["rank"] or r["margin_pct"] or r["roi_pct"] or r["spread_abs"]) and r["status"] == "MATCH_REVIEW"
+        assert r["comc_price"] and r["tcg_reference"] and r["comc_url"] and r["tcg_url"] and r["review_reasons"]
+    for text in (printed, comc_summary.build_markdown(saved), comc_summary.build_markdown(saved, sensitivity=[10, 20])):
+        before, after = text.split("A conferir (fora do cálculo de arbitragem)")
+        assert all(c in before and c not in after for c in ok) and all(c in after and c not in before for c in review)
+        cells = [[c.strip() for c in ln.split("|")] for ln in after.splitlines() if "[oferta]" in ln]
+        assert [(c[2], c[3], c[6]) for c in cells] == [("—",) * 3] * 2
+        assert "Por motivo (o primeiro de cada linha): versão-especial: 1 · desconto-extremo: 1" in after
+    assert f"OK: {len(ok)} · Só abaixo da régua: 0 · A conferir, fora do cálculo: 2" in comc_summary.build_markdown(saved)
+    assert f"| ≥20% | {len(ok)} |" in comc_summary.build_markdown(saved, sensitivity=[10, 20])
+
+
+def test_old_json_with_the_margin_of_a_review_row_is_cleaned_on_delivery():
+    import comc_summary
+    row = _deal(confidence=0.80).as_row()
+    assert row["margin_pct"] == 30.0                                                     # gravado antes da regra
+    ok, _, review, _ = comc_summary.split_buckets({"deals": [row]})
+    assert ok == [] and review[0]["margin_pct"] is None and review[0]["review_reasons"] == "confiança<0.90"
